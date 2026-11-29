@@ -25,6 +25,10 @@ procedure Music_Box is
 
    First : Natural := 0;
    Count : Natural := Revolution;
+   Angle : Score.Degree;     --  угол валика: после 359 снова 0
+   Phase : Natural;          --  кадр внутри шага
+
+   use type Score.Degree;
 
 begin
    Type_Faces.Load ("assets/glyphs.atlas");
@@ -37,9 +41,18 @@ begin
       Count := Natural'Value (Argument (2));
    end if;
 
-   --  Один оборот валика.
-   for Frame in First .. First + Count - 1 loop
-      Box.Draw (Float (Frame mod Revolution) / Float (Frames_Per_Step));
+   Angle := Score.Degree ((First / Frames_Per_Step) mod Score.Degrees);
+   Phase := First mod Frames_Per_Step;
+
+   --  Один оборот валика. Угол — модульный тип: Angle + 1 после 359 даёт 0,
+   --  и цикл замыкается без единой проверки.
+   for Frame in 1 .. Count loop
+      Box.Draw (Angle, Float (Phase) / Float (Frames_Per_Step));
       Canvas.Emit;
+      Phase := Phase + 1;
+      if Phase = Frames_Per_Step then
+         Phase := 0;
+         Angle := Angle + 1;
+      end if;
    end loop;
 end Music_Box;

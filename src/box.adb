@@ -6,7 +6,6 @@ with Ada.Strings.Unbounded;
 with Bernoulli;
 with Canvas;
 with Listing;
-with Score;
 with Type_Faces;
 
 package body Box is
@@ -23,10 +22,10 @@ package body Box is
    Carbon   : constant Color := Hex (16#080808#);
    Chalk    : constant Color := Hex (16#F3F3F3#);
    Smoke    : constant Color := Hex (16#9C9C9C#);
-   Graphite : constant Color := Hex (16#212121#);
-   Iron     : constant Color := Hex (16#474747#);
-   Quiet    : constant Color := Hex (16#5E5E5E#);
-   Faint    : constant Color := Hex (16#171717#);
+   Graphite : constant Color := Hex (16#2E2E2E#);
+   Iron     : constant Color := Hex (16#555555#);
+   Quiet    : constant Color := Hex (16#686868#);
+   Faint    : constant Color := Hex (16#232323#);
    White    : constant Color := Hex (16#FFFFFF#);
    Gold     : constant Color := Hex (16#6F6759#);
    Signal   : constant Color := Hex (16#98FF38#);
@@ -126,9 +125,10 @@ package body Box is
    ------------------------------------------------------------------------
    --  Гребёнка
 
+   --  Строки стоят на целых пикселях: волосяные линии не размываются.
    function Row_Y (P : Pitch) return Float is
-     (Top + Float (Pitch'Last - P) * Row_H + Row_H / 2.0
-      + (if P in Low_Register then Gap else 0.0));
+     (Float'Floor (Top + Float (Pitch'Last - P) * Row_H + Row_H / 2.0
+      + (if P in Low_Register then Gap else 0.0)));
 
    Bottom : constant Float := Row_Y (Pitch'First) + Row_H / 2.0;
 
@@ -142,6 +142,178 @@ package body Box is
 
    function Decay  (P : Pitch) return Float is (2.6 - 1.6 * Height_Of (P));
    function Wobble (P : Pitch) return Float is (2.2 + 4.5 * Height_Of (P));
+
+   --  Удар на сильную долю полёта. При наборе высоты акцент получает
+   --  верхний регистр, при снижении — нижний.
+   function Is_Accent (Step : Natural; P : Pitch) return Boolean is
+      S : Flight.Sample renames Flight.Steps (Step mod Degrees);
+      use type Flight.Motion;
+      Strong : constant Boolean := S.Beat = 1 or else
+        (S.Mode = Flight.Left and S.Beat = 4) or else
+        (S.Mode = Flight.Right and S.Beat = 3);
+   begin
+      return Strong and then
+        (if S.Mode = Flight.Climb then P in High_Register
+         elsif S.Mode = Flight.Descent then P in Low_Register else True);
+   end Is_Accent;
+
+   ------------------------------------------------------------------------
+   --  Звук, которого нет. Каждый удар отправляет по валику волну:
+   --  язычок дрожит и затухает, и то, как он дрожал секунду назад,
+   --  видно на расстоянии одной секунды пути. Низкие ноты — редкие
+   --  широкие гребни, высокие — частые и короткие. Скорость у всех одна.
+
+   Wave_Speed   : constant := 240.0;   --  пикселей в секунду
+   Wave_Life    : constant := 6.0;     --  секунд
+   Wave_Gain    : constant := 0.18;
+   Profile_Step : constant := 0.25;    --  пикселя
+
+   Wave_X0 : constant Integer := Integer (Comb_X);
+   Wave_X1 : constant Integer := Integer (Roll_Right) - 1;
+   Wave_Y0 : constant Integer := Integer (Top) - 60;
+   Wave_Y1 : constant Integer := Integer (Bottom) + 1;
+
+   type Field is array (Wave_Y0 .. Wave_Y1, Wave_X0 .. Wave_X1) of Float;
+   type Field_Access is access Field;
+   Crest : constant Field_Access := new Field;   --  сумма волн со знаком
+   Power : constant Field_Access := new Field;   --  сумма модулей
+   Green : constant Field_Access := new Field;   --  доля акцентных ударов
+
+   type Profile is array
+     (0 .. Natural (Wave_Speed * Wave_Life / Profile_Step) + 2) of Float;
+
+   --  Длина волны на экране, пикселей: от 72 у нижней ноты до 23 у верхней.
+   function Wavelength (P : Pitch) return Float is
+     (72.0 * (Frequency (Pitch'First) / Frequency (P)) ** 0.455);
+
+   procedure Draw_Waves (Position : Float; Pins : Pin_Array) is
+      Prof : Profile;
+   begin
+      Crest.all := [others => [others => 0.0]];
+      Power.all := [others => [others => 0.0]];
+      Green.all := [others => [others => 0.0]];
+
+      for P of Pins loop
+         declare
+            T : constant Float := Age (P.At_Degree, Position) * Seconds_Per_Step;
+         begin
+            if T < Wave_Life then
+               declare
+                  Lambda : constant Float   := Wavelength (P.Note);
+                  Tau    : constant Float   := Decay (P.Note);
+                  Front  : constant Float   := Wave_Speed * T;
+                  SX     : constant Float   := Comb_X - 3.0;
+                  SY     : constant Float   := Row_Y (P.Note) + 0.5;
+                  Last   : constant Natural :=
+                    Natural (Float'Floor (Front / Profile_Step));
+                  Accent : constant Boolean :=
+                    Is_Accent (Natural (P.At_Degree), P.Note);
+                  R, Emitted, F, V : Float;
+                  K : Natural;
+               begin
+                  --  Профиль волны вдоль радиуса: амплитуда язычка в момент,
+                  --  когда эта часть волны его покинула.
+                  for I in 0 .. Last loop
+                     R       := Float (I) * Profile_Step;
+                     Emitted := T - R / Wave_Speed;
+                     Prof (I) := Clamp (Emitted / 0.06) * Exp (-Emitted / Tau)
+                       / Sqrt (1.0 + R / 80.0)
+                       * Sin (Two_Pi * (Front - R) / Lambda);
+                  end loop;
+                  Prof (Last + 1) := 0.0;
+
+                  for Y in Integer'Max (Wave_Y0, Integer (Float'Floor (SY - Front)))
+                        .. Integer'Min (Wave_Y1, Integer (Float'Ceiling (SY + Front)))
+                  loop
+                     for X in Wave_X0
+                           .. Integer'Min (Wave_X1, Integer (Float'Ceiling (SX + Front)))
+                     loop
+                        R := Sqrt ((Float (X) + 0.5 - SX) ** 2
+                                   + (Float (Y) + 0.5 - SY) ** 2);
+                        if R < Front then
+                           F := R / Profile_Step;
+                           K := Natural (Float'Floor (F));
+                           V := Prof (K) + (Prof (K + 1) - Prof (K)) * (F - Float (K));
+                           Crest (Y, X) := Crest (Y, X) + V;
+                           Power (Y, X) := Power (Y, X) + abs V;
+                           if Accent then
+                              Green (Y, X) := Green (Y, X) + abs V;
+                           end if;
+                        end if;
+                     end loop;
+                  end loop;
+               end;
+            end if;
+         end;
+      end loop;
+
+      --  Гребни — светом, впадины — темнотой фона. Где волны встречаются,
+      --  они складываются и гасят друг друга.
+      for Y in Field'Range (1) loop
+         for X in Field'Range (2) loop
+            if Crest (Y, X) > 0.0 then
+               Plot (X, Y,
+                     Mix (Chalk, Signal, 0.55 * Green (Y, X) / Power (Y, X)),
+                     Wave_Gain * Float'Min (Crest (Y, X), 1.5)
+                     * Clamp (Float (Y - Wave_Y0) / 70.0)
+                     * Clamp (Float (Wave_Y1 - Y) / 12.0));
+            end if;
+         end loop;
+      end loop;
+   end Draw_Waves;
+
+   --  Осциллограф: сорок миллисекунд звука, который сыграла бы гребёнка,
+   --  с настоящими частотами язычков. Фазы плывут медленно, без мерцания.
+   procedure Draw_Scope (Position : Float; Pins : Pin_Array) is
+      Y_C    : constant Float := 797.0;
+      Amp    : constant Float := 15.0;
+      X0     : constant Float := Plate_X + 124.0;
+      X1     : constant Float := Right_X;
+      Window : constant Float := 0.040;
+
+      type Voice is record
+         F, E, Phi : Float;
+      end record;
+      Voices : array (1 .. 64) of Voice;
+      N      : Natural := 0;
+      Energy : Float := 0.0;
+      T, E, S, Cur, Prev, Edge : Float;
+      Ink    : Color;
+   begin
+      for P of Pins loop
+         T := Age (P.At_Degree, Position) * Seconds_Per_Step;
+         if T < 12.0 and then N < Voices'Last then
+            E := Ring_Of (T / Seconds_Per_Step, Decay (P.Note));
+            if E > 0.01 then
+               N := N + 1;
+               Voices (N) := (Frequency (P.Note), E,
+                              (0.5 + 0.08 * Float (P.Note)) * T
+                              + 1.7 * Float (P.Note));
+               Energy := Energy + E * E;
+            end if;
+         end if;
+      end loop;
+
+      Ink := Mix (Iron, Chalk, Clamp (Sqrt (Energy)));
+      Draw (Meta, Plate_X, Y_C + 5.0, "ЗВУК · 40 МС", Smoke, Tracking => 0.6);
+
+      Prev := Y_C;
+      for XI in Integer (X0) .. Integer (X1) - 1 loop
+         S := 0.0;
+         for V of Voices (1 .. N) loop
+            S := S + V.E * Sin (Two_Pi * V.F * Window * (Float (XI) - X0) / (X1 - X0)
+                                + V.Phi);
+         end loop;
+         Cur  := Y_C - Amp * Tanh (S);
+         Edge := Clamp ((Float (XI) - X0) / 60.0) * Clamp ((X1 - Float (XI)) / 60.0);
+         if XI > Integer (X0) then
+            Rect (Float (XI), Float'Min (Prev, Cur) - 0.5,
+                  Float (XI) + 1.0, Float'Max (Prev, Cur) + 0.5,
+                  Ink, 0.4 + 0.5 * Edge);
+         end if;
+         Prev := Cur;
+      end loop;
+   end Draw_Scope;
 
    ------------------------------------------------------------------------
    --  Поле 03: гребёнка и валик
@@ -238,15 +410,8 @@ package body Box is
             E    : constant Float := Ring_Of (Last_Age (P), Decay (P));
             Amp  : constant Float := 5.0 * E * Sin (Two_Pi * Wobble (P) * T);
             Note_Step : constant Natural := Natural (Float'Floor (Wrap (Position - Float'Min (Last_Age (P), Float (Degrees))))) mod Degrees;
-            S : Flight.Sample renames Flight.Steps (Note_Step);
-            use type Flight.Motion;
-            Strong : constant Boolean := S.Beat = 1 or else
-              (S.Mode = Flight.Left and S.Beat = 4) or else
-              (S.Mode = Flight.Right and S.Beat = 3);
-            Accented : constant Boolean := Strong and then
-              (if S.Mode = Flight.Climb then P in High_Register
-               elsif S.Mode = Flight.Descent then P in Low_Register else True);
-            Ink : constant Color := (if Accented then Signal else Chalk);
+            Ink : constant Color :=
+              (if Is_Accent (Note_Step, P) then Signal else Chalk);
             Edge : constant Color := Mix (Iron, Ink, E);
             XA, U, DY, XB : Float;
          begin
@@ -289,6 +454,7 @@ package body Box is
          Disc (X - 14.0, 107.0, 5.5, Chalk);
       end;
 
+      Draw_Waves (Position, Pins);
       Draw_Roll (Position, Pins);
 
       --  Валик уходит в темноту справа.
@@ -300,12 +466,19 @@ package body Box is
       Rect (Roll_Right, Top - 60.0, Float (Canvas.Width), Bottom + 2.0, Obsidian);
 
       Draw_Comb (Position, Pins);
+      Draw_Scope (Position, Pins);
    end Draw_Mechanism;
 
    ------------------------------------------------------------------------
    --  Поле 01: что это за числа
 
-   procedure Draw_Flight (Step : Natural) is
+   function Map_X (I : Natural) return Float is
+     (645.0 + (Flight.Steps (I).Longitude + 0.43) * 1400.0);
+   function Map_Y (I : Natural) return Float is
+     (165.0 - (Flight.Steps (I).Latitude - 51.48) * 2250.0);
+
+   --  Состояние полёта на шаге Step: участок, размер, доля, высота.
+   procedure Draw_Flight_State (Step : Natural; Alpha : Float) is
       S : Flight.Sample renames Flight.Steps (Step);
       Label : constant String := (case S.Mode is
          when Flight.Level => "Прямой участок",
@@ -316,27 +489,39 @@ package body Box is
       Grouping : constant String := (case S.Mode is
          when Flight.Left => "   3 + 2", when Flight.Right => "   2 + 3",
          when others => "");
-      function X (I : Natural) return Float is
-        (645.0 + (Flight.Steps (I).Longitude + 0.43) * 1400.0);
-      function Y (I : Natural) return Float is
-        (165.0 - (Flight.Steps (I).Latitude - 51.48) * 2250.0);
    begin
-      Draw (Meta, Margin, 112.0, "01 — BA874   ЛОНДОН → БУДАПЕШТ", Smoke);
-      Draw (Title, Margin, 163.0, Label, Chalk);
-      Draw (Title, Margin, 213.0, Image (S.Meter) & "/4" & Grouping, Chalk);
+      Draw (Title, Margin, 163.0, Label, Chalk, Alpha);
+      Draw (Title, Margin, 213.0, Image (S.Meter) & "/4" & Grouping, Chalk, Alpha);
       for I in 1 .. S.Meter loop
-         Disc (Margin + 8.0 + Float (I-1) * 34.0, 246.0,
+         Disc (Margin + 8.0 + Float (I - 1) * 34.0, 246.0,
                (if I = S.Beat then 8.0 else 4.0),
-               (if I = S.Beat then Signal else Smoke));
+               (if I = S.Beat then Signal else Smoke), Alpha);
       end loop;
       Draw (Small, Margin, 296.0, Image (S.Feet) & " футов   ·   путевой угол "
-            & Image (S.Track) & "°", Chalk);
+            & Image (S.Track) & "°", Chalk, Alpha);
+      Disc (Map_X (Step), Map_Y (Step), 13.0, Signal, 0.12 * Alpha);
+      Disc (Map_X (Step), Map_Y (Step), 5.0, Signal, Alpha);
+   end Draw_Flight_State;
+
+   --  В последние две секунды оборота пройденный путь гаснет, и поле
+   --  возвращается к началу разбега: стык цикла не виден.
+   procedure Draw_Flight (Position : Float; Step : Natural) is
+      Leave  : constant Float := Clamp ((358.0 - Position) / 2.0);
+      Return_To_Start : constant Float := Clamp ((Position - 358.0) / 2.0);
+   begin
+      Draw (Meta, Margin, 112.0, "01 — BA874   ЛОНДОН → БУДАПЕШТ", Smoke);
       Draw (Meta, Margin, 340.0, "04.10.2021   ·   FLIGHTRADAR24   ·   АРХИВ", Smoke);
       Draw (Small, Margin, 372.0, "Числа Бернулли задают ноты, полёт — размер.", Smoke);
       for I in Flight.Steps'Range loop
-         Disc (X (I), Y (I), 1.6, (if I <= Step then Smoke else Iron));
+         Disc (Map_X (I), Map_Y (I), 1.6,
+               (if I <= Step then Mix (Iron, Smoke, Leave) else Iron));
       end loop;
-      Disc (X (Step), Y (Step), 5.0, Signal);
+      if Leave > 0.0 then
+         Draw_Flight_State (Step, Leave);
+      end if;
+      if Return_To_Start > 0.0 then
+         Draw_Flight_State (0, Return_To_Start);
+      end if;
    end Draw_Flight;
 
    ------------------------------------------------------------------------
@@ -524,7 +709,18 @@ package body Box is
    begin
       Draw (Meta, Margin, 862.0, "04 — СЕЙЧАС ЗВУЧИТ", Smoke, Tracking => 0.6);
       if Now.Kind = Coda and then Alpha <= 0.0 then
-         Draw (Body_Text, Margin, 1030.0, Fact (Now), Smoke);
+         --  Пауза перед новым оборотом. Слова Лавлейс из «Примечания A».
+         declare
+            Q : constant Float :=
+              Clamp ((Position - Float (Coda_Start) - 0.8) / 1.2)
+              * Clamp ((Float (Degrees) - Position) / 0.8);
+         begin
+            Draw (Title, Margin, 950.0,
+                  "«…машина могла бы сочинять музыкальные пьесы "
+                  & "любой сложности и протяжённости»", Chalk, Q);
+            Draw (Body_Text, Margin, 1030.0,
+                  "Ада Лавлейс, «Примечание A», 1843", Smoke, Q);
+         end;
          return;
       end if;
 
@@ -570,8 +766,9 @@ package body Box is
 
    ------------------------------------------------------------------------
 
-   procedure Draw (Position : Float) is
-      Step : constant Natural := Natural (Float'Floor (Position)) mod Degrees;
+   procedure Draw (Angle : Degree; Fraction : Float) is
+      Position : constant Float   := Float (Angle) + Fraction;
+      Step     : constant Natural := Natural (Angle);
       Now  : constant Moment  := Moment_At (Step);
    begin
       Clear (Obsidian);
@@ -582,7 +779,7 @@ package body Box is
       V_Line (Column_X, Bar_Y, Band_Y, Graphite);
       H_Line (0.0, Column_X, Split_Y, Graphite);
 
-      Draw_Flight (Step);
+      Draw_Flight (Position, Step);
       Draw_Program (Now, Step);
       Draw_Mechanism (Position);
       Draw_Top (Step);

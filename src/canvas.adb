@@ -123,15 +123,23 @@ package body Canvas is
       end loop;
    end Round_Box;
 
+   --  Упорядоченный дизеринг 4 × 4: тёмные градиенты не расслаиваются
+   --  на полосы ни в 8 битах, ни после сжатия H.264.
+   Bayer : constant array (0 .. 3, 0 .. 3) of Float :=
+     [[0.0, 8.0, 2.0, 10.0], [12.0, 4.0, 14.0, 6.0],
+      [3.0, 11.0, 1.0, 9.0], [15.0, 7.0, 13.0, 5.0]];
+
    procedure Emit is
       I     : Natural := 0;
       Done  : Natural := 0;
       Wrote : Integer;
+      D     : Float;
       function To_Byte (V : Float) return Unsigned_8 is
-        (Unsigned_8 (Clamp (V) * 255.0));
+        (Unsigned_8 (Float'Floor (Clamp (V) * 254.99 + D)));
    begin
       for Y in 0 .. Height - 1 loop
          for X in 0 .. Width - 1 loop
+            D := (Bayer (Y mod 4, X mod 4) + 0.5) / 16.0;
             Bytes (I)     := To_Byte (Buf (Y, X).R);
             Bytes (I + 1) := To_Byte (Buf (Y, X).G);
             Bytes (I + 2) := To_Byte (Buf (Y, X).B);
