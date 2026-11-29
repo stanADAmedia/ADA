@@ -490,7 +490,7 @@ package body Box is
    function Map_Y (I : Natural) return Float is (Flight.Steps (I).Map_Y);
 
    --  Прямоугольник построений поля 01: линии не заходят на текст.
-   Map_Clip_X0 : constant Float := 436.0;
+   Map_Clip_X0 : constant Float := 472.0;
    Map_Clip_Y0 : constant Float := Bar_Y + 1.0;
    Map_Clip_X1 : constant Float := Column_X;
    Map_Clip_Y1 : constant Float := 322.0;

@@ -232,7 +232,7 @@ package body Canvas is
       Wrote : Integer;
       D     : Float;
       function To_Byte (V : Float) return Unsigned_8 is
-        (Unsigned_8 (Float'Floor (Clamp (V) * 254.99 + D)));
+        (Unsigned_8 (Float'Min (255.0, Float'Floor (Clamp (V) * 255.0 + D))));
    begin
       for Y in 0 .. Height - 1 loop
          for X in 0 .. Width - 1 loop

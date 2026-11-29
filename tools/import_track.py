@@ -18,14 +18,29 @@ meta, pts = data["meta"], sorted(data["points"])
 times = [p[0] for p in pts]
 
 
+def slope(i, k):
+    """Tangent of coordinate k at point i (finite differences in time)."""
+    lo, hi = max(i - 1, 0), min(i + 1, len(pts) - 1)
+    return (pts[hi][k] - pts[lo][k]) / ((pts[hi][0] - pts[lo][0]) or 1e-9)
+
+
 def at(t):
     t = min(max(t, times[0]), times[-1])
     i = min(max(bisect.bisect_right(times, t), 1), len(pts) - 1)
     a, b = pts[i - 1], pts[i]
-    w = 0.0 if b[0] == a[0] else (t - a[0]) / (b[0] - a[0])
+    h = (b[0] - a[0]) or 1e-9
+    w = (t - a[0]) / h
     lin = lambda k: a[k] + w * (b[k] - a[k])
+
+    # Position: cubic Hermite through the reports, so sparse ADS-B points
+    # become a smooth path instead of a polyline.
+    def smooth(k):
+        h00, h10 = 2*w**3 - 3*w**2 + 1, w**3 - 2*w**2 + w
+        h01, h11 = -2*w**3 + 3*w**2, w**3 - w**2
+        return (h00 * a[k] + h10 * h * slope(i - 1, k)
+                + h01 * b[k] + h11 * h * slope(i, k))
     heading = (a[4] + w * ((b[4] - a[4] + 180) % 360 - 180)) % 360
-    return lin(3), heading, lin(1), lin(2)
+    return lin(3), heading, smooth(1), smooth(2)
 
 
 steps = [at(s / 2) for s in range(360)]
