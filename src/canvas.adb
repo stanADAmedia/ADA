@@ -123,6 +123,103 @@ package body Canvas is
       end loop;
    end Round_Box;
 
+   procedure Line (X0, Y0, X1, Y1 : Float; C : Color; Alpha : Float := 1.0;
+                   Clip_X0 : Float := 0.0; Clip_Y0 : Float := 0.0;
+                   Clip_X1 : Float := Float (Width);
+                   Clip_Y1 : Float := Float (Height)) is
+      DX : constant Float := X1 - X0;
+      DY : constant Float := Y1 - Y0;
+      N  : constant Natural :=
+        Natural (Float'Ceiling (Float'Max (abs DX, abs DY)));
+      X, Y, F : Float;
+      PX, PY  : Integer;
+
+      procedure Put (IX, IY : Integer; A : Float) is
+      begin
+         if Float (IX) >= Clip_X0 and then Float (IX) < Clip_X1
+           and then Float (IY) >= Clip_Y0 and then Float (IY) < Clip_Y1
+         then
+            Plot (IX, IY, C, Alpha * A);
+         end if;
+      end Put;
+   begin
+      if N = 0 then
+         return;
+      end if;
+      for I in 0 .. N loop
+         X := X0 + DX * Float (I) / Float (N);
+         Y := Y0 + DY * Float (I) / Float (N);
+         if abs DX >= abs DY then
+            PX := Integer (Float'Floor (X));
+            F  := Y - 0.5 - Float'Floor (Y - 0.5);
+            PY := Integer (Float'Floor (Y - 0.5));
+            Put (PX, PY, 1.0 - F);
+            Put (PX, PY + 1, F);
+         else
+            PY := Integer (Float'Floor (Y));
+            F  := X - 0.5 - Float'Floor (X - 0.5);
+            PX := Integer (Float'Floor (X - 0.5));
+            Put (PX, PY, 1.0 - F);
+            Put (PX + 1, PY, F);
+         end if;
+      end loop;
+   end Line;
+
+   procedure Circle (CX, CY, R : Float; C : Color; Alpha : Float := 1.0;
+                     Clip_X0 : Float := 0.0; Clip_Y0 : Float := 0.0;
+                     Clip_X1 : Float := Float (Width);
+                     Clip_Y1 : Float := Float (Height)) is
+      D : Float;
+   begin
+      for Y in Lo (Float'Max (CY - R - 2.0, Clip_Y0))
+            .. Hi (Float'Min (CY + R + 2.0, Clip_Y1), Height) loop
+         for X in Lo (Float'Max (CX - R - 2.0, Clip_X0))
+               .. Hi (Float'Min (CX + R + 2.0, Clip_X1), Width) loop
+            D := Sqrt ((Float (X) + 0.5 - CX) ** 2 + (Float (Y) + 0.5 - CY) ** 2);
+            if abs (D - R) < 1.0 then
+               Plot (X, Y, C, Alpha * (1.0 - abs (D - R)));
+            end if;
+         end loop;
+      end loop;
+   end Circle;
+
+   procedure Sector (CX, CY, R, From_Deg, To_Deg : Float; C : Color;
+                     Alpha : Float := 1.0) is
+      D, A, Span : Float;
+   begin
+      Span := To_Deg - From_Deg;
+      for Y in Lo (CY - R - 1.0) .. Hi (CY + R + 1.0, Height) loop
+         for X in Lo (CX - R - 1.0) .. Hi (CX + R + 1.0, Width) loop
+            D := Sqrt ((Float (X) + 0.5 - CX) ** 2 + (Float (Y) + 0.5 - CY) ** 2);
+            if D > 0.0 then
+               A := Arctan (Float (X) + 0.5 - CX, CY - Float (Y) - 0.5,
+                            Cycle => 360.0);
+               --  Arctan (Y => east, X => north) gives the compass bearing.
+               A := A - From_Deg;
+               A := A - 360.0 * Float'Floor (A / 360.0);
+               if A <= Span then
+                  Plot (X, Y, C, Alpha * Clamp (R - D + 0.5));
+               end if;
+            end if;
+         end loop;
+      end loop;
+   end Sector;
+
+   procedure Hatch (X0, Y0, X1, Y1 : Float; C : Color; Alpha : Float := 1.0) is
+   begin
+      for Y in Lo (Y0) .. Hi (Y1, Height) loop
+         for X in Lo (X0) .. Hi (X1, Width) loop
+            if (X + Y) mod 3 = 0 then
+               Plot (X, Y, C, 0.55 * Alpha);
+            end if;
+         end loop;
+      end loop;
+      Rect (X0, Y0, X1, Y0 + 1.0, C, Alpha);
+      Rect (X0, Y1 - 1.0, X1, Y1, C, Alpha);
+      Rect (X0, Y0, X0 + 1.0, Y1, C, Alpha);
+      Rect (X1 - 1.0, Y0, X1, Y1, C, Alpha);
+   end Hatch;
+
    --  Упорядоченный дизеринг 4 × 4: тёмные градиенты не расслаиваются
    --  на полосы ни в 8 битах, ни после сжатия H.264.
    Bayer : constant array (0 .. 3, 0 .. 3) of Float :=

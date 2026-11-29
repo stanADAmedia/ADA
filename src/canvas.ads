@@ -34,6 +34,26 @@ package Canvas is
    procedure H_Line (X0, X1, Y : Float; C : Color; Alpha : Float := 1.0);
    procedure V_Line (X, Y0, Y1 : Float; C : Color; Alpha : Float := 1.0);
 
+   --  Прямая со сглаживанием толщиной в пиксель, только внутри
+   --  прямоугольника отсечения.
+   procedure Line (X0, Y0, X1, Y1 : Float; C : Color; Alpha : Float := 1.0;
+                   Clip_X0 : Float := 0.0; Clip_Y0 : Float := 0.0;
+                   Clip_X1 : Float := Float (Width);
+                   Clip_Y1 : Float := Float (Height));
+
+   --  Окружность толщиной в пиксель, отсечённая прямоугольником.
+   procedure Circle (CX, CY, R : Float; C : Color; Alpha : Float := 1.0;
+                     Clip_X0 : Float := 0.0; Clip_Y0 : Float := 0.0;
+                     Clip_X1 : Float := Float (Width);
+                     Clip_Y1 : Float := Float (Height));
+
+   --  Сектор круга по компасу: от севера по часовой стрелке, градусы.
+   procedure Sector (CX, CY, R, From_Deg, To_Deg : Float; C : Color;
+                     Alpha : Float := 1.0);
+
+   --  Штриховка под 45° с контуром — модуль построения.
+   procedure Hatch (X0, Y0, X1, Y1 : Float; C : Color; Alpha : Float := 1.0);
+
    procedure Emit;
 
 end Canvas;

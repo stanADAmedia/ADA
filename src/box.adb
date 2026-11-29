@@ -17,19 +17,21 @@ package body Box is
 
    subtype Index is Bernoulli.Index;
 
-   --  Палитра: всё вырезано светом на чёрном.
-   Obsidian : constant Color := Hex (16#101010#);
-   Carbon   : constant Color := Hex (16#080808#);
-   Chalk    : constant Color := Hex (16#F3F3F3#);
-   Smoke    : constant Color := Hex (16#9C9C9C#);
-   Graphite : constant Color := Hex (16#2E2E2E#);
-   Iron     : constant Color := Hex (16#555555#);
-   Quiet    : constant Color := Hex (16#686868#);
-   Faint    : constant Color := Hex (16#232323#);
-   White    : constant Color := Hex (16#FFFFFF#);
-   Gold     : constant Color := Hex (16#6F6759#);
-   Signal   : constant Color := Hex (16#98FF38#);
-   Badge    : constant Color := Hex (16#1A1A1A#);
+   --  Палитра: чертёж на тёплой бумаге. Чернила — то, что есть,
+   --  тонкие линии — построение, коралл — то, что звучит сейчас.
+   Obsidian : constant Color := Hex (16#ECE8E2#);   --  бумага
+   Carbon   : constant Color := Hex (16#E1DCD4#);   --  основание гребёнки
+   Chalk    : constant Color := Hex (16#1C1B19#);   --  чернила
+   Smoke    : constant Color := Hex (16#6C675F#);
+   Graphite : constant Color := Hex (16#A39D94#);   --  линии вёрстки
+   Iron     : constant Color := Hex (16#B7B1A8#);
+   Quiet    : constant Color := Hex (16#8E887F#);
+   Faint    : constant Color := Hex (16#DBD5CC#);   --  сетка валика
+   Hair     : constant Color := Hex (16#3A3834#);   --  линии построения
+   White    : constant Color := Hex (16#F0503B#);   --  вспышка удара — коралл
+   Gold     : constant Color := Hex (16#F0503B#);
+   Signal   : constant Color := Hex (16#F0503B#);
+   Badge    : constant Color := Hex (16#E4DFD8#);
 
    --  Сетка кадра.
    Margin   : constant Float := 40.0;
@@ -165,7 +167,7 @@ package body Box is
 
    Wave_Speed   : constant := 240.0;   --  пикселей в секунду
    Wave_Life    : constant := 6.0;     --  секунд
-   Wave_Gain    : constant := 0.18;
+   Wave_Gain    : constant := 0.62;
    Profile_Step : constant := 0.25;    --  пикселя
 
    Wave_X0 : constant Integer := Integer (Comb_X);
@@ -208,7 +210,7 @@ package body Box is
                     Natural (Float'Floor (Front / Profile_Step));
                   Accent : constant Boolean :=
                     Is_Accent (Natural (P.At_Degree), P.Note);
-                  R, Emitted, F, V : Float;
+                  R, Emitted, F, V, Phase : Float;
                   K : Natural;
                begin
                   --  Профиль волны вдоль радиуса: амплитуда язычка в момент,
@@ -216,9 +218,13 @@ package body Box is
                   for I in 0 .. Last loop
                      R       := Float (I) * Profile_Step;
                      Emitted := T - R / Wave_Speed;
+                     --  Гребень — тонкая окружность: расстояние до ближайшего
+                     --  гребня в пикселях даёт линию шириной в пиксель.
+                     Phase := (Front - R) / Lambda;
+                     Phase := (Phase - Float'Floor (Phase)) * Lambda;
                      Prof (I) := Clamp (Emitted / 0.06) * Exp (-Emitted / Tau)
-                       / Sqrt (1.0 + R / 80.0)
-                       * Sin (Two_Pi * (Front - R) / Lambda);
+                       / Sqrt (1.0 + R / 160.0)
+                       * Clamp (1.2 - Float'Min (Phase, Lambda - Phase));
                   end loop;
                   Prof (Last + 1) := 0.0;
 
@@ -253,8 +259,8 @@ package body Box is
          for X in Field'Range (2) loop
             if Crest (Y, X) > 0.0 then
                Plot (X, Y,
-                     Mix (Chalk, Signal, 0.55 * Green (Y, X) / Power (Y, X)),
-                     Wave_Gain * Float'Min (Crest (Y, X), 1.5)
+                     Mix (Hair, Signal, Clamp (1.6 * Green (Y, X) / Power (Y, X))),
+                     Wave_Gain * Float'Min (Crest (Y, X), 1.0)
                      * Clamp (Float (Y - Wave_Y0) / 70.0)
                      * Clamp (Float (Wave_Y1 - Y) / 12.0));
             end if;
@@ -412,7 +418,7 @@ package body Box is
             Note_Step : constant Natural := Natural (Float'Floor (Wrap (Position - Float'Min (Last_Age (P), Float (Degrees))))) mod Degrees;
             Ink : constant Color :=
               (if Is_Accent (Note_Step, P) then Signal else Chalk);
-            Edge : constant Color := Mix (Iron, Ink, E);
+            Edge : constant Color := Mix (Quiet, Ink, E);
             XA, U, DY, XB : Float;
          begin
             Draw (Meta, Plate_X + 14.0, Y + 5.0,
@@ -467,17 +473,29 @@ package body Box is
 
       Draw_Comb (Position, Pins);
       Draw_Scope (Position, Pins);
+
+      --  Модули построения: один шаг валика и одна строка гребёнки.
+      Hatch (Comb_X, Top - 40.0, Comb_X + Step_W, Top - 32.0, Hair, 0.7);
+      Draw (Meta, Comb_X + Step_W + 8.0, Top - 31.0, "1× = 0,5 С", Smoke,
+            Tracking => 0.6);
+      Hatch (712.0, Row_Y (Pitch'Last) - Row_H / 2.0,
+             724.0, Row_Y (Pitch'Last) + Row_H / 2.0, Hair, 0.7);
+      Draw (Meta, 709.0, Top - 8.0, "1×", Smoke);
    end Draw_Mechanism;
 
    ------------------------------------------------------------------------
-   --  Поле 01: что это за числа
+   --  Поле 01: полёт, который задаёт размер
 
-   function Map_X (I : Natural) return Float is
-     (645.0 + (Flight.Steps (I).Longitude + 0.43) * 1400.0);
-   function Map_Y (I : Natural) return Float is
-     (165.0 - (Flight.Steps (I).Latitude - 51.48) * 2250.0);
+   function Map_X (I : Natural) return Float is (Flight.Steps (I).Map_X);
+   function Map_Y (I : Natural) return Float is (Flight.Steps (I).Map_Y);
 
-   --  Состояние полёта на шаге Step: участок, размер, доля, высота.
+   --  Прямоугольник построений поля 01: линии не заходят на текст.
+   Map_Clip_X0 : constant Float := 436.0;
+   Map_Clip_Y0 : constant Float := Bar_Y + 1.0;
+   Map_Clip_X1 : constant Float := Column_X;
+   Map_Clip_Y1 : constant Float := 322.0;
+
+   --  Состояние полёта на шаге Step: участок, размер, доля, высота, курс.
    procedure Draw_Flight_State (Step : Natural; Alpha : Float) is
       S : Flight.Sample renames Flight.Steps (Step);
       Label : constant String := (case S.Mode is
@@ -489,6 +507,14 @@ package body Box is
       Grouping : constant String := (case S.Mode is
          when Flight.Left => "   3 + 2", when Flight.Right => "   2 + 3",
          when others => "");
+      Feet : constant String := Image (S.Feet) & " футов";
+      PX   : constant Float  := Margin + Type_Faces.Width (Small, Feet) + 34.0;
+      PY   : constant Float  := 290.0;
+      HX   : constant Float  := Map_X (Step);
+      HY   : constant Float  := Map_Y (Step);
+      Rad  : constant Float  := Float (S.Track) * Ada.Numerics.Pi / 180.0;
+      DX   : constant Float  := Sin (Rad);
+      DY   : constant Float  := -Cos (Rad);
    begin
       Draw (Title, Margin, 163.0, Label, Chalk, Alpha);
       Draw (Title, Margin, 213.0, Image (S.Meter) & "/4" & Grouping, Chalk, Alpha);
@@ -497,10 +523,25 @@ package body Box is
                (if I = S.Beat then 8.0 else 4.0),
                (if I = S.Beat then Signal else Smoke), Alpha);
       end loop;
-      Draw (Small, Margin, 296.0, Image (S.Feet) & " футов   ·   путевой угол "
-            & Image (S.Track) & "°", Chalk, Alpha);
-      Disc (Map_X (Step), Map_Y (Step), 13.0, Signal, 0.12 * Alpha);
-      Disc (Map_X (Step), Map_Y (Step), 5.0, Signal, Alpha);
+
+      --  Высота и транспортир путевого угла: сектор от севера по часовой.
+      Draw (Small, Margin, 296.0, Feet, Chalk, Alpha);
+      Sector (PX, PY, 14.0, 0.0, Float (S.Track), Iron, 0.8 * Alpha);
+      Circle (PX, PY, 14.0, Hair, 0.7 * Alpha);
+      V_Line (PX, PY - 20.0, PY, Hair, 0.7 * Alpha);
+      Line (PX, PY, PX + 20.0 * DX, PY + 20.0 * DY, Hair, 0.9 * Alpha);
+      Draw (Small, PX + 26.0, 296.0, Image (S.Track) & "°", Chalk, Alpha);
+      Draw (Meta, PX + 32.0 + Type_Faces.Width (Small, Image (S.Track) & "°"),
+            294.0, "ПУТЕВОЙ УГОЛ", Smoke, Alpha, Tracking => 0.6);
+
+      --  Построение через самолёт: крест и линия курса во весь лист.
+      H_Line (Map_Clip_X0, Map_Clip_X1, Float'Floor (HY), Hair, 0.22 * Alpha);
+      V_Line (Float'Floor (HX), Map_Clip_Y0, Map_Clip_Y1, Hair, 0.22 * Alpha);
+      Line (HX - 600.0 * DX, HY - 600.0 * DY, HX + 600.0 * DX, HY + 600.0 * DY,
+            Hair, 0.55 * Alpha,
+            Map_Clip_X0, Map_Clip_Y0, Map_Clip_X1, Map_Clip_Y1);
+      Circle (HX, HY, 13.0, Signal, Alpha);
+      Disc (HX, HY, 5.5, Signal, Alpha);
    end Draw_Flight_State;
 
    --  В последние две секунды оборота пройденный путь гаснет, и поле
@@ -508,13 +549,32 @@ package body Box is
    procedure Draw_Flight (Position : Float; Step : Natural) is
       Leave  : constant Float := Clamp ((358.0 - Position) / 2.0);
       Return_To_Start : constant Float := Clamp ((Position - 358.0) / 2.0);
+      L, N   : Float;
    begin
-      Draw (Meta, Margin, 112.0, "01 — BA874   ЛОНДОН → БУДАПЕШТ", Smoke);
-      Draw (Meta, Margin, 340.0, "04.10.2021   ·   FLIGHTRADAR24   ·   АРХИВ", Smoke);
+      Draw (Meta, Margin, 112.0, "01 — " & Flight.Callsign & "   " & Flight.Route,
+            Smoke, Tracking => 0.6);
+      Draw (Meta, Margin, 340.0, Flight.Date & "   ·   " & Flight.Source,
+            Smoke, Tracking => 0.6);
       Draw (Small, Margin, 372.0, "Числа Бернулли задают ноты, полёт — размер.", Smoke);
+
+      --  Концентрические круги построения от точки начала разбега.
+      for K in 1 .. 4 loop
+         Circle (Map_X (0), Map_Y (0), 52.0 * Float (K), Hair, 0.16,
+                 Map_Clip_X0, Map_Clip_Y0, Map_Clip_X1, Map_Clip_Y1);
+      end loop;
+
+      --  Весь путь — пунктир; пройденный — сплошная коралловая линия.
       for I in Flight.Steps'Range loop
-         Disc (Map_X (I), Map_Y (I), 1.6,
-               (if I <= Step then Mix (Iron, Smoke, Leave) else Iron));
+         Disc (Map_X (I), Map_Y (I), 1.3, Quiet);
+      end loop;
+      for I in 1 .. Step loop
+         L := Sqrt ((Map_X (I) - Map_X (I - 1)) ** 2 + (Map_Y (I) - Map_Y (I - 1)) ** 2);
+         N := Float'Max (1.0, Float'Ceiling (L));
+         for J in 0 .. Natural (N) - 1 loop
+            Disc (Map_X (I - 1) + (Map_X (I) - Map_X (I - 1)) * Float (J) / N,
+                  Map_Y (I - 1) + (Map_Y (I) - Map_Y (I - 1)) * Float (J) / N,
+                  1.7, Signal, Leave);
+         end loop;
       end loop;
       if Leave > 0.0 then
          Draw_Flight_State (Step, Leave);
@@ -695,7 +755,8 @@ package body Box is
          E      : constant Float :=
            (if Lit and Played then Ring_Of (Position - Float (At_Step), 0.9)
             else 0.0);
-         C      : constant Color := Mix ((if Played then Chalk else Iron), White, E);
+         C      : constant Color :=
+           Mix ((if Played then Chalk else Iron), White, Clamp ((E - 0.2) / 0.45));
          Code   : constant Natural :=
            (if Ch = '-' then 16#2212# else Character'Pos (Ch));
       begin
