@@ -193,6 +193,8 @@ MP4, 1920 × 1080, 30 к/с, 3:16, без звука, цикл. Те же дан
 - **Программа станка** на экране — та самая функция `Lift` из `src/loom.adb`.
 - Начало — слова Лавлейс (6 с); конец — наплыв в полотно целиком (10 с).
 
+[Ролик 1080p](video/lovelace_loom_1080p.mp4) · [Кадр ткачества](preview/loom.jpg)
+
 Сборка: `./render.sh loom` → `out/lovelace_loom.mp4`; кадр: `./render.sh loom-still 2600`.
 Код: `src/loom.ad?`, `src/weave.adb`; данные — те же `flight.ads`, `map.bin`
 и сетка высот `assets/elev.bin` (её тоже пишет `tools/import_map.py`).
