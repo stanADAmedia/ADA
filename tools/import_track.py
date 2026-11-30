@@ -50,7 +50,7 @@ lat0 = sum(s[2] for s in steps) / 360
 k = math.cos(math.radians(lat0))
 xs = [s[3] * k for s in steps]
 ys = [s[2] for s in steps]
-BOX = (470.0, 112.0, 680.0, 318.0)          # x0, y0, x1, y1 on screen
+BOX = (800.0, 185.0, 1820.0, 720.0)         # x0, y0, x1, y1: the stage
 scale = min((BOX[2] - BOX[0]) / (max(xs) - min(xs) or 1e-9),
             (BOX[3] - BOX[1]) / (max(ys) - min(ys) or 1e-9))
 cx, cy = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
