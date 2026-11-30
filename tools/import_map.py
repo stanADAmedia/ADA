@@ -2,10 +2,12 @@
 
 Sources (open data): Terrarium elevation tiles (Mapzen / AWS Open Data,
 derived from SRTM and other public DEMs). Water is taken from the same
-model: the Thames and the docks are flat at sea level.
+model: rivers, reservoirs and docks are perfectly flat there.
+The runway comes from the track file: meta.runway = [lat, lon, true heading,
+length m, width m] of the take-off threshold.
 The projection is the one tools/import_track.py wrote to assets/world.json.
 
-    python3 tools/import_map.py DEM_DIR
+    python3 tools/import_map.py DEM_DIR TRACK.json
 
 Format, little-endian:
   "MAP1"
@@ -45,13 +47,15 @@ def to_world(path):
 
 lines = []
 smooth = ndimage.gaussian_filter(elev, 2.0)
-for level in range(5, 140, 5):
+for level in range(int(smooth.min() // 5 + 1) * 5, int(smooth.max()) + 1, 5):
     for c in measure.find_contours(smooth, level):
         c = measure.approximate_polygon(c, 0.35)
         if len(c) >= 3:
             lines.append((1 if level % 25 == 0 else 0, to_world(c)))
 
-water = elev <= 0.3
+# Water: cells where the model is flat to the centimetre over a 5 x 5 window.
+flat = (ndimage.maximum_filter(elev, 5) - ndimage.minimum_filter(elev, 5)) < 0.05
+water = flat
 lab, n = ndimage.label(water)
 sizes = ndimage.sum(water, lab, range(1, n + 1))
 water = np.isin(lab, 1 + np.nonzero(sizes >= 400)[0])
@@ -61,9 +65,7 @@ for c in measure.find_contours(wsmooth, 0.5):
     if len(c) >= 3:
         lines.append((2, to_world(c)))
 
-# London City runway 09/27: 1508 m, from the holding point of the ground roll
-# along the take-off track.
-lat0, lon0, hdg, length, width = 51.50493, 0.06506, 273.0, 1508.0, 30.0
+lat0, lon0, hdg, length, width = json.loads(Path(sys.argv[2]).read_text())["meta"]["runway"]
 def offset(lat, lon, north_m, east_m):
     return (lat + north_m / 111320.0,
             lon + east_m / (111320.0 * math.cos(math.radians(lat))))

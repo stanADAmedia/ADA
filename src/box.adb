@@ -299,6 +299,7 @@ package body Box is
       return "T+" & Image (Sec / 60) & ":" & Two (2 .. 3);
    end Clock;
 
+   --  Осевая линия полосы: от торца, с которого начинается разбег.
    Runway_X0, Runway_Y0, Runway_X1, Runway_Y1 : Float := 0.0;
    Ready : Boolean := False;
 
@@ -339,8 +340,19 @@ package body Box is
       end loop;
       for L in 1 .. Map.Count loop
          if Map."=" (Map.Kind_Of (L), Map.Runway) then
-            Map.Bounds (L, Runway_X0, Runway_Y0, Runway_X1, Runway_Y1);
-            Waves.Block (Runway_X0, Runway_Y0 - 1.0, Runway_X1, Runway_Y1 + 1.0);
+            Runway_X0 := (Map.X (L, 1) + Map.X (L, 2)) / 2.0;
+            Runway_Y0 := (Map.Y (L, 1) + Map.Y (L, 2)) / 2.0;
+            Runway_X1 := (Map.X (L, 3) + Map.X (L, 4)) / 2.0;
+            Runway_Y1 := (Map.Y (L, 3) + Map.Y (L, 4)) / 2.0;
+            for K in 0 .. 200 loop
+               declare
+                  F  : constant Float := Float (K) / 200.0;
+                  BX : constant Float := Runway_X0 + (Runway_X1 - Runway_X0) * F;
+                  BY : constant Float := Runway_Y0 + (Runway_Y1 - Runway_Y0) * F;
+               begin
+                  Waves.Block (BX - 1.0, BY - 1.0, BX + 1.0, BY + 1.0);
+               end;
+            end loop;
          end if;
       end loop;
       Ready := True;
@@ -374,11 +386,20 @@ package body Box is
       end loop;
 
       --  Полоса 09/27 — чернилами, с подписью.
-      W_Stroke (Runway_X0, (Runway_Y0 + Runway_Y1) / 2.0 + 1.6,
-                Runway_X1, (Runway_Y0 + Runway_Y1) / 2.0 - 1.6, 1.0, Chalk, 0.85);
+      W_Stroke (Runway_X0, Runway_Y0, Runway_X1, Runway_Y1, 1.2, Chalk, 0.85);
       if Cam.Zoom >= 1.5 then
-         Draw (Meta, SX (Runway_X0), SY (Runway_Y0) - (Half_W + 8.0) * Cam.Zoom,
-               "ЛОНДОН-СИТИ · ПОЛОСА 27 · 1508 М", Smoke, Tracking => 0.6);
+         declare
+            L  : constant Float := Float'Max (1.0, Sqrt ((Runway_X1 - Runway_X0) ** 2
+                                                        + (Runway_Y1 - Runway_Y0) ** 2));
+            DX : constant Float := (Runway_X1 - Runway_X0) / L;
+            DY : constant Float := (Runway_Y1 - Runway_Y0) / L;
+            O  : constant Float := Half_W + 10.0 + 14.0 / Cam.Zoom;
+         begin
+            --  Справа от направления разбега, за краем ленты.
+            Draw (Meta, SX (Runway_X0 + DX * 20.0 - DY * O),
+                  SY (Runway_Y0 + DY * 20.0 + DX * O),
+                  Flight.Runway_Label, Smoke, Tracking => 0.6);
+         end;
       end if;
    end Draw_Map;
 
@@ -585,7 +606,7 @@ package body Box is
                Rect (R - 1.0, T, R, B, Hair, 0.7);
                Rect (L, T, L + 3.0, B, Signal);
                if Cam.Zoom >= 2.4 then
-                  Draw (Meta, L + 12.0, T + 20.0, Flight.Callsign & "  " & Clock (S),
+                  Draw (Meta, L + 12.0, T + 20.0, Flight.Tag & "  " & Clock (S),
                         Smoke, Tracking => 0.4);
                   Draw (Meta, L + 12.0, T + 40.0,
                         Image (Flight.Steps (S).Feet) & " FT · "
@@ -982,7 +1003,7 @@ package body Box is
    ------------------------------------------------------------------------
    --  Кадр: сцена под камерой, поверх — поля на бумаге.
 
-   type Region is (Everything, Number_Band, Program_Field, Flight_Field, Stage);
+   type Region is (Nothing, Everything, Number_Band, Program_Field, Flight_Field, Stage);
 
    procedure Compose (Position : Float; V : View) is
       Step : constant Natural := Natural (Float'Floor (Float'Max (0.0, Position))) mod Degrees;
@@ -1018,38 +1039,43 @@ package body Box is
    --  Первая минута: рассказ склейкой планов из этого же полёта,
    --  потом камера находит самолёт у начала полосы.
 
-   Shot_Seconds : constant Float := 7.5;
-   Shots        : constant := 8;
+   Shots        : constant := 9;
+   Shot_Seconds : constant Float := 60.0 / Float (Shots);
 
    function Caption (K : Positive; L : Positive) return String is
    begin
       case K * 10 + L is
-         when 11 => return "Восточный Лондон. 29 ноября 2026, 16:59 UTC.";
-         when 12 => return "Рейс LGL4604 в начале полосы";
-         when 13 => return "аэропорта Лондон-Сити.";
-         when 21 => return "1843 год. Ада Лавлейс пишет программу";
-         when 22 => return "для вычисления чисел Бернулли —";
-         when 23 => return "первую опубликованную программу.";
-         when 24 => return "Это число — из её «Примечания G».";
-         when 31 => return "Её именем назван язык Ада.";
-         when 32 => return "На нём написана эта шкатулка:";
-         when 33 => return "цикл набивает валик цифрами чисел.";
-         when 41 => return "Каждая цифра — штифт.";
-         when 42 => return "Двадцать дорожек — двадцать язычков.";
-         when 43 => return "Знаменатель звучит аккордом,";
-         when 44 => return "числитель — мелодией.";
-         when 51 => return "Валик — это сам полёт.";
-         when 52 => return "Он задаёт размер: прямо — 4/4,";
-         when 53 => return "набор высоты — 3/4, разворот — 5/4.";
-         when 61 => return "Крыло — гребёнка.";
-         when 62 => return "Штифт задевает язычок —";
-         when 63 => return "и звучит нота.";
-         when 71 => return "Звука нет, но он виден.";
-         when 72 => return "Волны расходятся по карте";
-         when 73 => return "и отражаются от данных полёта.";
-         when 81 => return "Три минуты взлёта.";
-         when 82 => return "Пятьдесят чисел Бернулли.";
-         when 83 => return "Одна программа на Аде.";
+         when 11 => return "Есть языки, о которых давно не говорят.";
+         when 12 => return "Аде больше сорока лет, но она до сих пор";
+         when 13 => return "ведёт самолёты, поезда и диспетчерские.";
+         when 14 => return "Мы проходим мимо неё каждый день.";
+         when 21 => return "Шереметьево. Рейс Москва — Казань";
+         when 22 => return "в начале полосы 06.";
+         when 23 => return "Взлёт — реконструкция по рельефу";
+         when 24 => return "и курсу на Казань.";
+         when 31 => return "1843 год. Ада Лавлейс пишет программу";
+         when 32 => return "для вычисления чисел Бернулли —";
+         when 33 => return "первую опубликованную программу.";
+         when 34 => return "Это число — из её «Примечания G».";
+         when 41 => return "Её именем назван язык Ада.";
+         when 42 => return "На нём написана эта шкатулка:";
+         when 43 => return "цикл набивает валик цифрами чисел.";
+         when 51 => return "Каждая цифра — штифт.";
+         when 52 => return "Двадцать дорожек — двадцать язычков.";
+         when 53 => return "Знаменатель звучит аккордом,";
+         when 54 => return "числитель — мелодией.";
+         when 61 => return "Валик — это сам полёт.";
+         when 62 => return "Он задаёт размер: прямо — 4/4,";
+         when 63 => return "набор высоты — 3/4, разворот — 5/4.";
+         when 71 => return "Крыло — гребёнка.";
+         when 72 => return "Штифт задевает язычок —";
+         when 73 => return "и звучит нота.";
+         when 81 => return "Звука нет, но он виден.";
+         when 82 => return "Волны расходятся по карте";
+         when 83 => return "и отражаются от данных полёта.";
+         when 91 => return "Три минуты взлёта.";
+         when 92 => return "Пятьдесят чисел Бернулли.";
+         when 93 => return "Одна программа на Аде.";
          when others => return "";
       end case;
    end Caption;
@@ -1059,6 +1085,9 @@ package body Box is
       Dim : constant Float := 0.8;
    begin
       case R is
+         when Nothing       =>
+            Rect (0.0, 0.0, 1920.0, 1080.0, Obsidian, 0.86);
+            return;
          when Everything    => return;
          when Number_Band   => X0 := 0.0;      Y0 := Band_Y;  X1 := 1920.0;   Y1 := 1080.0;
          when Program_Field => X0 := 0.0;      Y0 := Split_Y; X1 := Column_X; Y1 := Band_Y;
@@ -1085,7 +1114,11 @@ package body Box is
       Alpha : Float;
       Wide  : constant View := (1310.0, 452.0, 1.0);
    begin
-      case K is
+      case K - 1 is
+         when 0 =>
+            Position := 0.0;
+            V := (Wide.X, Wide.Y, 0.9 + 0.05 * Smooth);
+            Spot := Nothing;     Over_Stage := True;
          when 1 =>
             Position := 0.0;
             V := (Wide.X, Wide.Y, 0.95 + 0.1 * Smooth);
@@ -1139,7 +1172,7 @@ package body Box is
       begin
          Rect (X - 20.0, Y - 70.0, X - 20.0 + W, Y + 150.0, Obsidian, 0.9 * Alpha);
          Rect (X - 20.0, Y - 70.0, X - 17.0, Y + 150.0, Signal, Alpha);
-         Draw (Meta, X, Y - 40.0, "0" & Image (K) & " / 08", Smoke, Alpha, Tracking => 0.6);
+         Draw (Meta, X, Y - 40.0, "0" & Image (K) & " / 09", Smoke, Alpha, Tracking => 0.6);
          for L in 1 .. 4 loop
             Draw (Title, X, Y + Float (L - 1) * 40.0, Caption (K, L), Chalk, Alpha);
          end loop;

@@ -83,6 +83,8 @@ package Flight is
    Route    : constant String := {ada(meta["route"])};
    Date     : constant String := {ada(meta["date"])};
    Source   : constant String := {ada(meta["source"])};
+   Tag      : constant String := {ada(meta.get("tag", meta["callsign"]))};
+   Runway_Label : constant String := {ada(meta.get("runway_label", ""))};
 
    type Motion is (Level, Climb, Descent, Left, Right);
    type Sample is record
