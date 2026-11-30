@@ -57,6 +57,11 @@ cx, cy = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
 mx = [(BOX[0] + BOX[2]) / 2 + (x - cx) * scale for x in xs]
 my = [(BOX[1] + BOX[3]) / 2 - (y - cy) * scale for y in ys]
 
+# The same projection is used for the topographic map (tools/import_map.py).
+Path("assets/world.json").write_text(json.dumps(
+    {"lat0": lat0, "k": k, "scale": scale, "cx": cx, "cy": cy,
+     "x_mid": (BOX[0] + BOX[2]) / 2, "y_mid": (BOX[1] + BOX[3]) / 2}))
+
 rows, beat, meter, mode = [], 0, 4, "Level"
 for i, (alt, heading, lat, lon) in enumerate(steps):
     t = i / 2

@@ -11,4 +11,8 @@ package Box is
    --  Angle — шаг валика (модульный угол), Fraction — доля шага, 0.0 .. 1.0.
    procedure Draw (Angle : Score.Degree; Fraction : Float);
 
+   --  Первая минута: рассказ склейкой планов. Frame — 0 .. Intro_Frames - 1.
+   Intro_Frames : constant := 1800;
+   procedure Draw_Intro (Frame : Natural);
+
 end Box;

@@ -1,4 +1,6 @@
 with Flight;
+with Map;
+with Waves;
 with Ada.Numerics;
 with Ada.Numerics.Elementary_Functions;
 with Ada.Strings.Fixed;
@@ -197,127 +199,231 @@ package body Box is
       DY := DY / L;
    end Locate;
 
-   ------------------------------------------------------------------------
-   --  Звук, которого нет. Нота звучит там, где штифт задел крыло, и оттуда
-   --  по воздуху расходятся круги; самолёт летит дальше, круги остаются.
-   --  Низкие ноты — редкие широкие круги, высокие — частые и короткие.
-
-   Wave_Speed   : constant := 200.0;   --  пикселей в секунду
-   Wave_Life    : constant := 4.5;     --  секунд
-   Wave_Gain    : constant := 0.40;
-   Profile_Step : constant := 0.25;    --  пикселя
-
-   Wave_X0 : constant Integer := Integer (Stage_X0);
-   Wave_X1 : constant Integer := Integer (Stage_X1) - 1;
-   Wave_Y0 : constant Integer := Integer (Stage_Y0);
-   Wave_Y1 : constant Integer := Integer (Stage_Y1) - 1;
-
-   type Field is array (Wave_Y0 .. Wave_Y1, Wave_X0 .. Wave_X1) of Float;
-   type Field_Access is access Field;
-   Crest : constant Field_Access := new Field;   --  сумма гребней
-   Coral : constant Field_Access := new Field;   --  доля акцентных ударов
-
-   type Profile is array
-     (0 .. Natural (Wave_Speed * Wave_Life / Profile_Step) + 2) of Float;
-
-   type Source is record
-      X, Y, Front : Float;
-      Accent      : Boolean;
-      Prof        : Profile;
-   end record;
-   type Source_Array is array (1 .. 48) of Source;
-   type Source_Access is access Source_Array;
-   Sources : constant Source_Access := new Source_Array;
-   Active  : Natural := 0;
-
    --  Длина волны на экране, пикселей: от 72 у нижней ноты до 23 у верхней.
    function Wavelength (P : Pitch) return Float is
      (72.0 * (Frequency (Pitch'First) / Frequency (P)) ** 0.455);
 
-   --  Сложить волны всех источников в полосе строк Y_From .. Y_To.
-   procedure Accumulate (Y_From, Y_To : Integer) is
-      R, F, V : Float;
-      K       : Natural;
+   ------------------------------------------------------------------------
+   --  Камера. Сцена — окно на топографический лист; в основной части
+   --  камера идёт за самолётом с увеличением.
+
+   Main_Zoom : constant Float := 3.2;
+   Screen_CX : constant Float := (Stage_X0 + Stage_X1) / 2.0;
+   Screen_CY : constant Float := (Stage_Y0 + Stage_Y1) / 2.0 + 10.0;
+
+   type View is record
+      X, Y, Zoom : Float;
+   end record;
+   Cam : View := (1310.0, 452.0, 1.0);
+
+   function SX (X : Float) return Float is (Screen_CX + (X - Cam.X) * Cam.Zoom);
+   function SY (Y : Float) return Float is (Screen_CY + (Y - Cam.Y) * Cam.Zoom);
+
+   --  Мировая рамка кадра сцены.
+   function View_X0 return Float is (Cam.X + (Stage_X0 - Screen_CX) / Cam.Zoom);
+   function View_X1 return Float is (Cam.X + (Stage_X1 - Screen_CX) / Cam.Zoom);
+   function View_Y0 return Float is (Cam.Y + (Stage_Y0 - Screen_CY) / Cam.Zoom);
+   function View_Y1 return Float is (Cam.Y + (Stage_Y1 - Screen_CY) / Cam.Zoom);
+
+   function In_View (X0, Y0, X1, Y1 : Float; Pad : Float := 0.0) return Boolean is
+     (X1 >= View_X0 - Pad and then X0 <= View_X1 + Pad
+      and then Y1 >= View_Y0 - Pad and then Y0 <= View_Y1 + Pad);
+
+   procedure W_Line (X0, Y0, X1, Y1 : Float; C : Color; Alpha : Float) is
    begin
-      for I in 1 .. Active loop
+      if In_View (Float'Min (X0, X1), Float'Min (Y0, Y1),
+                  Float'Max (X0, X1), Float'Max (Y0, Y1)) then
+         Line (SX (X0), SY (Y0), SX (X1), SY (Y1), C, Alpha,
+               Stage_X0, Stage_Y0, Stage_X1, Stage_Y1);
+      end if;
+   end W_Line;
+
+   --  Толстая линия из дисков (экранные координаты).
+   procedure Stroke (X0, Y0, X1, Y1, R : Float; C : Color; Alpha : Float) is
+      L : constant Float := Sqrt ((X1 - X0) ** 2 + (Y1 - Y0) ** 2);
+      N : constant Natural := Natural (Float'Max (1.0, Float'Ceiling (L / Float'Max (0.7, R * 0.5))));
+   begin
+      for J in 0 .. N loop
+         Disc (X0 + (X1 - X0) * Float (J) / Float (N),
+               Y0 + (Y1 - Y0) * Float (J) / Float (N), R, C, Alpha);
+      end loop;
+   end Stroke;
+
+   --  То же в координатах листа; толщина тоже в единицах листа.
+   procedure W_Stroke (X0, Y0, X1, Y1, R : Float; C : Color; Alpha : Float) is
+   begin
+      Stroke (SX (X0), SY (Y0), SX (X1), SY (Y1), R * Cam.Zoom, C, Alpha);
+   end W_Stroke;
+
+   --  Камера за самолётом: среднее положение на отрезке полёта вокруг
+   --  текущего, чуть вперёд по курсу, — без рывков.
+   function Follow (Position, Zoom : Float) return View is
+      X, Y, DX, DY : Float;
+      AX, AY       : Float := 0.0;
+   begin
+      for K in -8 .. 12 loop
+         Locate (Float'Min (359.0, Float'Max (0.0, Position + Float (K))), X, Y, DX, DY);
+         AX := AX + X;
+         AY := AY + Y;
+      end loop;
+      return (AX / 21.0, AY / 21.0, Zoom);
+   end Follow;
+
+   ------------------------------------------------------------------------
+   --  Данные полёта на листе. Таблички с временем, высотой и курсом
+   --  стоят вдоль трека и служат препятствиями для волн, как и полоса.
+
+   Tag_W     : constant Float := 50.0;
+   Tag_H     : constant Float := 16.0;
+
+   --  Таблички ставятся каждые десять секунд полёта, но только там, где
+   --  им хватает места: на медленном разбеге они не налезают друг на друга.
+   Tag_Steps : array (1 .. 36) of Natural := [others => 0];
+   Tag_Count : Natural := 0;
+
+   function Tag_Step (K : Positive) return Natural is (Tag_Steps (K));
+
+   procedure Tag_Center (K : Positive; X, Y : out Float) is
+      S : constant Natural := Tag_Step (K);
+      E : constant Float := Half_W + 14.0
+        + (Tag_W / 2.0) * abs TY (S) + (Tag_H / 2.0) * abs TX (S);
+   begin
+      X := Ribbon_X (S, E);
+      Y := Ribbon_Y (S, E);
+   end Tag_Center;
+
+   function Clock (S : Natural) return String is
+      Sec : constant Natural := S / 2;
+      Two : constant String := Image (100 + Sec mod 60);
+   begin
+      return "T+" & Image (Sec / 60) & ":" & Two (2 .. 3);
+   end Clock;
+
+   Runway_X0, Runway_Y0, Runway_X1, Runway_Y1 : Float := 0.0;
+   Ready : Boolean := False;
+
+   --  Один раз, после загрузки листа: удары и препятствия для волн.
+   procedure Prepare is
+      X, Y : Float;
+   begin
+      for P of Score.Pins loop
          declare
-            S : Source renames Sources (I);
+            S : constant Natural := Natural (P.At_Degree);
          begin
-            for Y in Integer'Max (Y_From, Integer (Float'Floor (S.Y - S.Front)))
-                  .. Integer'Min (Y_To, Integer (Float'Ceiling (S.Y + S.Front)))
-            loop
-               for X in Integer'Max (Wave_X0, Integer (Float'Floor (S.X - S.Front)))
-                     .. Integer'Min (Wave_X1, Integer (Float'Ceiling (S.X + S.Front)))
-               loop
-                  R := Sqrt ((Float (X) + 0.5 - S.X) ** 2 + (Float (Y) + 0.5 - S.Y) ** 2);
-                  if R < S.Front then
-                     F := R / Profile_Step;
-                     K := Natural (Float'Floor (F));
-                     V := S.Prof (K) + (S.Prof (K + 1) - S.Prof (K)) * (F - Float (K));
-                     if V > 0.0 then
-                        Crest (Y, X) := Crest (Y, X) + V;
-                        if S.Accent then
-                           Coral (Y, X) := Coral (Y, X) + V;
-                        end if;
-                     end if;
-                  end if;
-               end loop;
-            end loop;
+            Waves.Add_Strike
+              (Ribbon_X (S, Offset (P.Note)), Ribbon_Y (S, Offset (P.Note)),
+               Float (S) * Seconds_Per_Step,
+               Waves.Speed / (Wavelength (P.Note) / Main_Zoom), Decay (P.Note));
          end;
       end loop;
-   end Accumulate;
-
-   procedure Draw_Waves (Position, Fade : Float; Pins : Pin_Array) is
-      Bands : constant := 4;
-      Rows  : constant Integer := (Wave_Y1 - Wave_Y0 + Bands) / Bands;
-   begin
-      Crest.all := [others => [others => 0.0]];
-      Coral.all := [others => [others => 0.0]];
-      Active := 0;
-
-      for P of Pins loop
+      for Candidate in 1 .. 17 loop
          declare
-            T : constant Float := (Position - Float (P.At_Degree)) * Seconds_Per_Step;
+            S    : constant Natural := 20 * Candidate;
+            Free : Boolean := True;
+            OX, OY : Float;
          begin
-            if T >= 0.0 and then T < Wave_Life and then Active < Sources'Last then
-               Active := Active + 1;
-               declare
-                  S      : Source renames Sources (Active);
-                  Step   : constant Natural := Natural (P.At_Degree);
-                  Lambda : constant Float   := Wavelength (P.Note);
-                  Tau    : constant Float   := Decay (P.Note);
-                  Last   : Natural;
-                  R, Emitted, Phase : Float;
-               begin
-                  S.X      := Ribbon_X (Step, Offset (P.Note));
-                  S.Y      := Ribbon_Y (Step, Offset (P.Note));
-                  S.Front  := Wave_Speed * T;
-                  S.Accent := Is_Accent (Step, P.Note);
-                  Last     := Natural (Float'Floor (S.Front / Profile_Step));
-                  --  Профиль вдоль радиуса: амплитуда язычка в момент, когда
-                  --  эта часть волны его покинула; гребень — линия в пиксель.
-                  for I in 0 .. Last loop
-                     R       := Float (I) * Profile_Step;
-                     Emitted := T - R / Wave_Speed;
-                     Phase   := (S.Front - R) / Lambda;
-                     Phase   := (Phase - Float'Floor (Phase)) * Lambda;
-                     S.Prof (I) := Fade * Clamp (Emitted / 0.06) * Exp (-Emitted / Tau)
-                       / Sqrt (1.0 + R / 160.0)
-                       * Clamp (1.2 - Float'Min (Phase, Lambda - Phase));
-                  end loop;
-                  S.Prof (Last + 1) := 0.0;
-               end;
+            Tag_Steps (Tag_Count + 1) := S;
+            Tag_Center (Tag_Count + 1, X, Y);
+            for K in 1 .. Tag_Count loop
+               Tag_Center (K, OX, OY);
+               Free := Free and then (abs (X - OX) > Tag_W + 12.0 or else abs (Y - OY) > Tag_H + 12.0);
+            end loop;
+            if Free then
+               Tag_Count := Tag_Count + 1;
             end if;
          end;
       end loop;
+      for K in 1 .. Tag_Count loop
+         Tag_Center (K, X, Y);
+         Waves.Block (X - Tag_W / 2.0, Y - Tag_H / 2.0, X + Tag_W / 2.0, Y + Tag_H / 2.0);
+      end loop;
+      for L in 1 .. Map.Count loop
+         if Map."=" (Map.Kind_Of (L), Map.Runway) then
+            Map.Bounds (L, Runway_X0, Runway_Y0, Runway_X1, Runway_Y1);
+            Waves.Block (Runway_X0, Runway_Y0 - 1.0, Runway_X1, Runway_Y1 + 1.0);
+         end if;
+      end loop;
+      Ready := True;
+   end Prepare;
 
-      --  Четыре полосы кадра считаются параллельно.
+   ------------------------------------------------------------------------
+   --  Лист: вода, горизонтали, полоса.
+
+   Water_Tint : constant Color := Hex (16#D3DBD9#);
+
+   procedure Draw_Map is
+      X0, Y0, X1, Y1 : Float;
+      C : Color;
+      A : Float;
+   begin
+      for L in 1 .. Map.Count loop
+         Map.Bounds (L, X0, Y0, X1, Y1);
+         if In_View (X0, Y0, X1, Y1) then
+            case Map.Kind_Of (L) is
+               when Map.Contour       => C := Hair;  A := 0.09;
+               when Map.Index_Contour => C := Hair;  A := 0.2;
+               when Map.Water_Edge    => C := Hair;  A := 0.42;
+               when Map.Runway        => C := Chalk; A := 0.0;
+            end case;
+            if A > 0.0 then
+               for I in 1 .. Map.Points (L) - 1 loop
+                  W_Line (Map.X (L, I), Map.Y (L, I), Map.X (L, I + 1), Map.Y (L, I + 1), C, A);
+               end loop;
+            end if;
+         end if;
+      end loop;
+
+      --  Полоса 09/27 — чернилами, с подписью.
+      W_Stroke (Runway_X0, (Runway_Y0 + Runway_Y1) / 2.0 + 1.6,
+                Runway_X1, (Runway_Y0 + Runway_Y1) / 2.0 - 1.6, 1.0, Chalk, 0.85);
+      if Cam.Zoom >= 1.5 then
+         Draw (Meta, SX (Runway_X0), SY (Runway_Y0) - (Half_W + 8.0) * Cam.Zoom,
+               "ЛОНДОН-СИТИ · ПОЛОСА 27 · 1508 М", Smoke, Tracking => 0.6);
+      end if;
+   end Draw_Map;
+
+   --  Вода и волны — попиксельно, четыре полосы параллельно.
+   --  Волна видна линиями нулей поля: где поле меняет знак, проходит
+   --  тонкая линия, и чем сильнее волна, тем она темнее.
+   procedure Draw_Field (Lens_X, Lens_Y, Lens_R : Float) is
+      Y_First : constant Integer := Integer (Stage_Y0);
+      Y_Last  : constant Integer := Integer (Stage_Y1) - 1;
+      Rows    : constant Integer := (Y_Last - Y_First + 4) / 4;
+      Gain    : constant Float := 0.62;
+
+      procedure Band (From, To : Integer) is
+         WX, WY, U, GX, GY, G, D, A, Wt, L : Float;
+      begin
+         for Y in From .. To loop
+            WY := Cam.Y + (Float (Y) + 0.5 - Screen_CY) / Cam.Zoom;
+            for X in Integer (Stage_X0) .. Integer (Stage_X1) - 1 loop
+               WX := Cam.X + (Float (X) + 0.5 - Screen_CX) / Cam.Zoom;
+               Wt := Map.Water (WX, WY);
+               if Wt > 0.0 then
+                  Plot (X, Y, Water_Tint, 0.75 * Wt);
+               end if;
+               Waves.Sample (WX, WY, U, GX, GY);
+               G := Sqrt (GX * GX + GY * GY);
+               if G > 1.0e-4 then
+                  D := abs U / G * Cam.Zoom;
+                  L := Clamp ((Sqrt ((Float (X) - Lens_X) ** 2 + (Float (Y) - Lens_Y) ** 2)
+                               - Lens_R) / 60.0);
+                  A := Gain * Clamp (1.0 - D / 1.2) * Clamp ((G - 0.004) * 45.0)
+                    * (0.3 + 0.7 * L);
+                  if A > 0.004 then
+                     Plot (X, Y, Signal, A);
+                  end if;
+               end if;
+            end loop;
+         end loop;
+      end Band;
+   begin
       declare
-         task type Worker (Band : Natural);
+         task type Worker (K : Natural);
          task body Worker is
-            From : constant Integer := Wave_Y0 + Band * Rows;
+            From : constant Integer := Y_First + K * Rows;
          begin
-            Accumulate (From, Integer'Min (Wave_Y1, From + Rows - 1));
+            Band (From, Integer'Min (Y_Last, From + Rows - 1));
          end Worker;
          W0 : Worker (0);
          W1 : Worker (1);
@@ -326,16 +432,7 @@ package body Box is
       begin
          null;
       end;
-
-      for Y in Field'Range (1) loop
-         for X in Field'Range (2) loop
-            if Crest (Y, X) > 0.0 then
-               Plot (X, Y, Mix (Hair, Signal, Clamp (1.6 * Coral (Y, X) / Crest (Y, X))),
-                     Wave_Gain * Float'Min (Crest (Y, X), 1.0));
-            end if;
-         end loop;
-      end loop;
-   end Draw_Waves;
+   end Draw_Field;
 
    --  Осциллограф: сорок миллисекунд звука, который сыграла бы гребёнка,
    --  с настоящими частотами язычков. Фазы плывут медленно, без мерцания.
@@ -369,6 +466,7 @@ package body Box is
          end if;
       end loop;
 
+      Rect (Stage_X0, Y_C - 22.0, Stage_X1, Band_Y, Obsidian, 0.88);
       Ink := Mix (Iron, Chalk, Clamp (Sqrt (Energy)));
       Draw (Meta, Column_X + 40.0, Y_C + 5.0, "ЗВУК · 40 МС", Smoke, Tracking => 0.6);
 
@@ -390,38 +488,30 @@ package body Box is
       end loop;
    end Draw_Scope;
 
-   --  Толстая линия из дисков: корпус самолёта, пройденный путь.
-   procedure Stroke (X0, Y0, X1, Y1, R : Float; C : Color; Alpha : Float) is
-      L : constant Float := Sqrt ((X1 - X0) ** 2 + (Y1 - Y0) ** 2);
-      N : constant Natural := Natural (Float'Max (1.0, Float'Ceiling (L)));
-   begin
-      for J in 0 .. N loop
-         Disc (X0 + (X1 - X0) * Float (J) / Float (N),
-               Y0 + (Y1 - Y0) * Float (J) / Float (N), R, C, Alpha);
-      end loop;
-   end Stroke;
-
-   --  Лента-партитура вдоль трека: края, ось регистров, тактовые черты
-   --  по сильным долям полёта, штифты и подписи чисел.
-   procedure Draw_Ribbon (Position, Leave : Float; Pins : Pin_Array) is
-      Played_Upto : constant Float := Position;
+   --  Лента-партитура вдоль трека: края, тактовые черты по сильным долям
+   --  полёта, пройденный путь, штифты и подпись звучащего числа.
+   procedure Draw_Ribbon (Position : Float; Pins : Pin_Array) is
       A, E, Rad, O : Float;
       C            : Color;
    begin
       for S in 0 .. Degrees - 2 loop
-         for Side in 0 .. 1 loop
-            O := (if Side = 0 then -Half_W else Half_W);
-            Line (Ribbon_X (S, O), Ribbon_Y (S, O), Ribbon_X (S + 1, O),
-                  Ribbon_Y (S + 1, O), Hair, 0.45);
-         end loop;
-         if Float (S + 1) <= Played_Upto then
-            Stroke (CX (S), CY (S), CX (S + 1), CY (S + 1), 1.1, Signal, Leave);
-         else
-            Line (CX (S), CY (S), CX (S + 1), CY (S + 1), Hair, 0.18);
-         end if;
-         if Flight.Steps (S).Beat = 1 then
-            Line (Ribbon_X (S, -Half_W), Ribbon_Y (S, -Half_W),
-                  Ribbon_X (S, Half_W), Ribbon_Y (S, Half_W), Hair, 0.3);
+         if In_View (Float'Min (CX (S), CX (S + 1)) - Half_W, Float'Min (CY (S), CY (S + 1)) - Half_W,
+                     Float'Max (CX (S), CX (S + 1)) + Half_W, Float'Max (CY (S), CY (S + 1)) + Half_W)
+         then
+            for Side in 0 .. 1 loop
+               O := (if Side = 0 then -Half_W else Half_W);
+               W_Line (Ribbon_X (S, O), Ribbon_Y (S, O), Ribbon_X (S + 1, O),
+                       Ribbon_Y (S + 1, O), Hair, 0.55);
+            end loop;
+            if Float (S + 1) <= Position then
+               W_Stroke (CX (S), CY (S), CX (S + 1), CY (S + 1), 0.55, Signal, 1.0);
+            else
+               W_Line (CX (S), CY (S), CX (S + 1), CY (S + 1), Hair, 0.25);
+            end if;
+            if Flight.Steps (S).Beat = 1 then
+               W_Line (Ribbon_X (S, -Half_W), Ribbon_Y (S, -Half_W),
+                       Ribbon_X (S, Half_W), Ribbon_Y (S, Half_W), Hair, 0.35);
+            end if;
          end if;
       end loop;
 
@@ -431,58 +521,96 @@ package body Box is
             X : constant Float   := Ribbon_X (S, Offset (P.Note));
             Y : constant Float   := Ribbon_Y (S, Offset (P.Note));
          begin
-            A := Position - Float (S);
-            if A >= 0.0 then
-               E := Ring_Of (A, 0.6);
-               C := Mix (Mix (Chalk, Iron, Leave), Signal, Clamp (E * 1.4));
-            else
-               E := 0.0;
-               C := Chalk;
-            end if;
-            Rad := 2.1 + 2.6 * E;
-            if P.Kind = Numerator then
-               Disc (X, Y, Rad, C);
-            else
-               Ring (X, Y, Rad + 0.3, 1.0, C);
+            if In_View (X, Y, X, Y, 8.0) then
+               A := Position - Float (S);
+               if A >= 0.0 then
+                  E := Ring_Of (A, 0.6);
+                  C := Mix (Iron, Signal, Clamp (E * 1.4));
+               else
+                  E := 0.0;
+                  C := Chalk;
+               end if;
+               Rad := (2.1 + 2.6 * E) * Cam.Zoom;
+               if P.Kind = Numerator then
+                  Disc (SX (X), SY (Y), Rad, C);
+               else
+                  Ring (SX (X), SY (Y), Rad, Float'Max (1.0, 0.45 * Cam.Zoom), C);
+               end if;
             end if;
          end;
       end loop;
 
       --  Подпись числа, которое звучит сейчас, у начала его фразы.
       declare
-         Now : constant Moment := Moment_At (Natural (Float'Floor (Position)) mod Degrees);
-         S   : constant Natural := Now.Start;
-         O   : constant Float := -(Half_W + 18.0);
-         Fade : constant Float := Leave * Clamp ((Position - Float (S)) / 0.35);
+         Now  : constant Moment := Moment_At (Natural (Float'Floor (Position)) mod Degrees);
+         S    : constant Natural := Now.Start;
+         O2   : constant Float := -(Half_W + 8.0 + 16.0 / Cam.Zoom);
+         Fade : constant Float := Clamp ((Position - Float (S)) / 0.35);
       begin
          if Now.Kind not in Coda | Silence and then Fade > 0.0 then
-            Line (Ribbon_X (S, -Half_W), Ribbon_Y (S, -Half_W),
-                  Ribbon_X (S, O + 6.0), Ribbon_Y (S, O + 6.0), Hair, 0.6 * Fade);
-            Draw (Small, Ribbon_X (S, O) - 8.0, Ribbon_Y (S, O) + 7.0, Label (Now.N),
-                  Chalk, Fade);
+            W_Line (Ribbon_X (S, -Half_W), Ribbon_Y (S, -Half_W),
+                    Ribbon_X (S, O2 + 4.0 / Cam.Zoom), Ribbon_Y (S, O2 + 4.0 / Cam.Zoom),
+                    Hair, 0.6 * Fade);
+            Draw ((if Cam.Zoom >= 2.0 then Title else Small),
+                  SX (Ribbon_X (S, O2)) - 10.0, SY (Ribbon_Y (S, O2)) + 10.0,
+                  Label (Now.N), Chalk, Fade);
             if Natural (Now.N) = 8 then
-               Draw (Meta, Ribbon_X (S, O) - 8.0, Ribbon_Y (S, O) + 26.0,
+               Draw (Meta, SX (Ribbon_X (S, O2)) - 10.0, SY (Ribbon_Y (S, O2)) + 34.0,
                      "ПРИМЕЧАНИЕ G, 1843", Smoke, Fade, Tracking => 0.6);
             end if;
          end if;
       end;
    end Draw_Ribbon;
 
+   --  Таблички данных полёта — препятствия для волн.
+   procedure Draw_Tags is
+      X, Y : Float;
+   begin
+      for K in 1 .. Tag_Count loop
+         Tag_Center (K, X, Y);
+         if In_View (X - Tag_W, Y - Tag_H, X + Tag_W, Y + Tag_H) then
+            declare
+               S  : constant Natural := Tag_Step (K);
+               L  : constant Float := SX (X - Tag_W / 2.0);
+               T  : constant Float := SY (Y - Tag_H / 2.0);
+               R  : constant Float := SX (X + Tag_W / 2.0);
+               B  : constant Float := SY (Y + Tag_H / 2.0);
+            begin
+               W_Line (Ribbon_X (S, Half_W), Ribbon_Y (S, Half_W),
+                       Ribbon_X (S, Half_W + 14.0), Ribbon_Y (S, Half_W + 14.0), Hair, 0.6);
+               Rect (L, T, R, B, Obsidian, 0.96);
+               Rect (L, T, R, T + 1.0, Hair, 0.7);
+               Rect (L, B - 1.0, R, B, Hair, 0.7);
+               Rect (L, T, L + 1.0, B, Hair, 0.7);
+               Rect (R - 1.0, T, R, B, Hair, 0.7);
+               Rect (L, T, L + 3.0, B, Signal);
+               if Cam.Zoom >= 2.4 then
+                  Draw (Meta, L + 12.0, T + 20.0, Flight.Callsign & "  " & Clock (S),
+                        Smoke, Tracking => 0.4);
+                  Draw (Meta, L + 12.0, T + 40.0,
+                        Image (Flight.Steps (S).Feet) & " FT · "
+                        & Image (Flight.Steps (S).Track) & "°", Chalk, Tracking => 0.4);
+               end if;
+            end;
+         end if;
+      end loop;
+   end Draw_Tags;
+
    --  Самолёт. Крыло лежит поперёк ленты и служит гребёнкой: двадцать
    --  язычков, каждый вспыхивает и дрожит, когда его задевает штифт.
-   procedure Draw_Plane (Position, Alpha : Float; Pins : Pin_Array) is
+   procedure Draw_Plane (Position : Float; Pins : Pin_Array) is
       X, Y, DX, DY : Float;
       NX, NY       : Float;
       Last_Age : array (Pitch) of Float := [others => Float'Last];
       A, E, T, Amp, O : Float;
       Span : constant Float := Half_W + 8.0;
+      PX, PY : Float;
    begin
-      if Alpha <= 0.0 then
-         return;
-      end if;
       Locate (Position, X, Y, DX, DY);
       NX := DY;
       NY := -DX;
+      PX := SX (X);
+      PY := SY (Y);
 
       for P of Pins loop
          A := Age (P.At_Degree, Position);
@@ -492,63 +620,85 @@ package body Box is
       end loop;
 
       --  Построение через самолёт: крест и линия курса во всю сцену.
-      H_Line (Stage_X0, Stage_X1, Float'Floor (Y), Hair, 0.16 * Alpha);
-      V_Line (Float'Floor (X), Stage_Y0, Stage_Y1, Hair, 0.16 * Alpha);
-      Line (X - 2000.0 * DX, Y - 2000.0 * DY, X + 2000.0 * DX, Y + 2000.0 * DY,
-            Hair, 0.4 * Alpha, Stage_X0, Stage_Y0, Stage_X1, Stage_Y1);
-      Circle (X, Y, Span + 22.0, Signal, 0.55 * Alpha);
+      H_Line (Stage_X0, Stage_X1, Float'Floor (PY), Hair, 0.16);
+      V_Line (Float'Floor (PX), Stage_Y0, Stage_Y1, Hair, 0.16);
+      Line (PX - 4000.0 * DX, PY - 4000.0 * DY, PX + 4000.0 * DX, PY + 4000.0 * DY,
+            Hair, 0.4, Stage_X0, Stage_Y0, Stage_X1, Stage_Y1);
+      Circle (PX, PY, (Span + 22.0) * Cam.Zoom, Signal, 0.55,
+              Stage_X0, Stage_Y0, Stage_X1, Stage_Y1);
 
       --  Крыло-гребёнка.
-      Stroke (X - NX * Span, Y - NY * Span, X + NX * Span, Y + NY * Span,
-              1.0, Chalk, Alpha);
+      W_Stroke (X - NX * Span, Y - NY * Span, X + NX * Span, Y + NY * Span, 0.45, Chalk, 1.0);
       for P in Pitch loop
          T   := Last_Age (P) * Seconds_Per_Step;
          E   := Ring_Of (Last_Age (P), Decay (P));
-         Amp := 3.0 * E * Sin (Two_Pi * Wobble (P) * T);
+         Amp := 1.2 * E * Sin (Two_Pi * Wobble (P) * T);
          O   := Offset (P);
-         Stroke (X + NX * O - DX * (4.0 + Amp), Y + NY * O - DY * (4.0 + Amp),
-                 X + NX * O + DX * (4.0 - Amp), Y + NY * O + DY * (4.0 - Amp),
-                 0.8 + 0.7 * E,
-                 Mix (Quiet, (if Is_Accent (Natural (Float'Floor (Wrap
-                        (Position - Float'Min (Last_Age (P), Float (Degrees)))))
-                        mod Degrees, P) then Signal else Chalk), E),
-                 Alpha);
+         W_Stroke (X + NX * O - DX * (4.0 + Amp), Y + NY * O - DY * (4.0 + Amp),
+                   X + NX * O + DX * (4.0 - Amp), Y + NY * O + DY * (4.0 - Amp),
+                   0.35 + 0.35 * E,
+                   Mix (Quiet, (if Is_Accent (Natural (Float'Floor (Wrap
+                          (Position - Float'Min (Last_Age (P), Float (Degrees)))))
+                          mod Degrees, P) then Signal else Chalk), E),
+                   1.0);
       end loop;
 
-      --  Корпус, нос и хвостовое оперение — коралл.
-      Stroke (X - DX * 46.0, Y - DY * 46.0, X + DX * 44.0, Y + DY * 44.0, 3.6, Signal, Alpha);
-      Disc (X + DX * 44.0, Y + DY * 44.0, 4.4, Signal, Alpha);
-      Stroke (X - DX * 40.0 - NX * 20.0, Y - DY * 40.0 - NY * 20.0,
-              X - DX * 40.0 + NX * 20.0, Y - DY * 40.0 + NY * 20.0, 2.4, Signal, Alpha);
-      --  Стреловидные консоли поверх крыла-гребёнки.
+      --  Корпус, нос, стреловидные консоли и оперение — коралл.
+      W_Stroke (X - DX * 46.0, Y - DY * 46.0, X + DX * 44.0, Y + DY * 44.0, 1.6, Signal, 1.0);
+      W_Stroke (X + DX * 44.0, Y + DY * 44.0, X + DX * 52.0, Y + DY * 52.0, 0.9, Signal, 1.0);
       for Side in 0 .. 1 loop
          declare
             K : constant Float := (if Side = 0 then -1.0 else 1.0);
          begin
-            Stroke (X + DX * 8.0, Y + DY * 8.0,
-                    X + K * NX * (Span - 6.0) - DX * 14.0,
-                    Y + K * NY * (Span - 6.0) - DY * 14.0, 2.0, Signal, Alpha);
+            W_Stroke (X + DX * 10.0, Y + DY * 10.0,
+                      X + K * NX * (Span - 4.0) - DX * 16.0,
+                      Y + K * NY * (Span - 4.0) - DY * 16.0, 1.0, Signal, 1.0);
+            W_Stroke (X - DX * 36.0, Y - DY * 36.0,
+                      X + K * NX * 20.0 - DX * 46.0,
+                      Y + K * NY * 20.0 - DY * 46.0, 0.8, Signal, 1.0);
          end;
       end loop;
    end Draw_Plane;
 
-   --  Чистое окно вокруг самолёта: круги звука гаснут, силуэт читается.
-   procedure Draw_Lens (Position, Alpha : Float) is
+   --  Сцена целиком.
+   procedure Draw_Stage (Position : Float) is
+      Pins : constant Pin_Array := Score.Pins;
       X, Y, DX, DY : Float;
    begin
-      if Alpha > 0.0 then
-         Locate (Position, X, Y, DX, DY);
-         for K in 0 .. 9 loop
-            Disc (X, Y, Half_W + 46.0 - 3.0 * Float (K), Obsidian, 0.16 * Alpha);
-         end loop;
+      if not Ready then
+         Prepare;
       end if;
-   end Draw_Lens;
+      Waves.Advance (Float'Max (0.0, Position) * Seconds_Per_Step);
+      Locate (Position, X, Y, DX, DY);
+      Draw_Field (SX (X), SY (Y), (Half_W + 30.0) * Cam.Zoom);
+      Draw_Map;
+      Draw_Ribbon (Position, Pins);
+      Draw_Tags;
+      Draw_Plane (Position, Pins);
+
+      --  Подписи сцены на полосе бумаги.
+      Rect (Stage_X0, Stage_Y0, Stage_X1, 128.0, Obsidian, 0.88);
+      Draw (Meta, Column_X + 40.0, 112.0, "03 — ПОЛЁТ И ЕСТЬ ВАЛИК", Smoke,
+            Tracking => 0.6);
+      declare
+         LX : Float := Right_X - Type_Faces.Width (Meta, "ЗНАМЕНАТЕЛЬ — АККОРД", 0.6);
+      begin
+         Draw (Meta, LX, 112.0, "ЗНАМЕНАТЕЛЬ — АККОРД", Smoke, Tracking => 0.6);
+         Ring (LX - 14.0, 107.0, 5.0, 1.4, Chalk);
+         LX := LX - 40.0 - Type_Faces.Width (Meta, "ЧИСЛИТЕЛЬ — МЕЛОДИЯ", 0.6);
+         Draw (Meta, LX, 112.0, "ЧИСЛИТЕЛЬ — МЕЛОДИЯ", Smoke, Tracking => 0.6);
+         Disc (LX - 14.0, 107.0, 5.5, Chalk);
+         LX := LX - 40.0 - Type_Faces.Width (Meta, "КРЫЛО — ГРЕБЁНКА", 0.6);
+         Draw (Meta, LX, 112.0, "КРЫЛО — ГРЕБЁНКА", Smoke, Tracking => 0.6);
+         Rect (LX - 22.0, 106.0, LX - 6.0, 108.0, Chalk);
+      end;
+      Draw_Scope (Position, Pins);
+   end Draw_Stage;
 
    ------------------------------------------------------------------------
    --  Поле 01: полёт, который задаёт размер
 
-   --  Состояние полёта на шаге Step: участок, размер, доля, высота, курс.
-   procedure Draw_Flight_State (Step : Natural; Alpha : Float) is
+   procedure Draw_Flight_Panel (Step : Natural) is
       S : Flight.Sample renames Flight.Steps (Step);
       Label : constant String := (case S.Mode is
          when Flight.Level => "Прямой участок",
@@ -563,72 +713,28 @@ package body Box is
       PX   : constant Float  := Margin + Type_Faces.Width (Small, Feet) + 34.0;
       PY   : constant Float  := 290.0;
    begin
-      Draw (Title, Margin, 163.0, Label, Chalk, Alpha);
-      Draw (Title, Margin, 213.0, Image (S.Meter) & "/4" & Grouping, Chalk, Alpha);
+      Draw (Meta, Margin, 112.0, "01 — " & Flight.Callsign & "   " & Flight.Route,
+            Smoke, Tracking => 0.6);
+      Draw (Title, Margin, 163.0, Label, Chalk);
+      Draw (Title, Margin, 213.0, Image (S.Meter) & "/4" & Grouping, Chalk);
       for I in 1 .. S.Meter loop
          Disc (Margin + 8.0 + Float (I - 1) * 34.0, 246.0,
                (if I = S.Beat then 8.0 else 4.0),
-               (if I = S.Beat then Signal else Smoke), Alpha);
+               (if I = S.Beat then Signal else Smoke));
       end loop;
-
-      --  Высота и транспортир путевого угла: сектор от севера по часовой.
-      Draw (Small, Margin, 296.0, Feet, Chalk, Alpha);
-      Sector (PX, PY, 14.0, 0.0, Float (S.Track), Iron, 0.8 * Alpha);
-      Circle (PX, PY, 14.0, Hair, 0.7 * Alpha);
-      V_Line (PX, PY - 20.0, PY, Hair, 0.7 * Alpha);
+      Draw (Small, Margin, 296.0, Feet, Chalk);
+      Sector (PX, PY, 14.0, 0.0, Float (S.Track), Iron, 0.8);
+      Circle (PX, PY, 14.0, Hair, 0.7);
+      V_Line (PX, PY - 20.0, PY, Hair, 0.7);
       Line (PX, PY, PX + 20.0 * Sin (Float (S.Track), 360.0),
-            PY - 20.0 * Cos (Float (S.Track), 360.0), Hair, 0.9 * Alpha);
-      Draw (Small, PX + 26.0, 296.0, Image (S.Track) & "°", Chalk, Alpha);
+            PY - 20.0 * Cos (Float (S.Track), 360.0), Hair, 0.9);
+      Draw (Small, PX + 26.0, 296.0, Image (S.Track) & "°", Chalk);
       Draw (Meta, PX + 32.0 + Type_Faces.Width (Small, Image (S.Track) & "°"),
-            294.0, "ПУТЕВОЙ УГОЛ", Smoke, Alpha, Tracking => 0.6);
-   end Draw_Flight_State;
-
-   --  Поле 01 и сцена. В последние две секунды оборота пройденный путь
-   --  гаснет, самолёт возвращается к началу разбега: стык цикла не виден.
-   procedure Draw_Flight (Position : Float; Step : Natural) is
-      Leave  : constant Float := Clamp ((358.0 - Position) / 2.0);
-      Return_To_Start : constant Float := Clamp ((Position - 358.0) / 2.0);
-      Pins   : constant Pin_Array := Score.Pins;
-   begin
-      Draw (Meta, Margin, 112.0, "01 — " & Flight.Callsign & "   " & Flight.Route,
-            Smoke, Tracking => 0.6);
+            294.0, "ПУТЕВОЙ УГОЛ", Smoke, Tracking => 0.6);
       Draw (Meta, Margin, 340.0, Flight.Date & "   ·   " & Flight.Source,
             Smoke, Tracking => 0.6);
       Draw (Small, Margin, 372.0, "Числа Бернулли задают ноты, полёт — размер.", Smoke);
-      if Leave > 0.0 then
-         Draw_Flight_State (Step, Leave);
-      end if;
-      if Return_To_Start > 0.0 then
-         Draw_Flight_State (0, Return_To_Start);
-      end if;
-
-      --  Сцена.
-      Draw_Waves (Position, Leave, Pins);
-      for K in 1 .. 5 loop
-         Circle (CX (0), CY (0), 130.0 * Float (K), Hair, 0.12,
-                 Stage_X0, Stage_Y0, Stage_X1, Stage_Y1);
-      end loop;
-      Draw (Meta, Column_X + 40.0, 112.0, "03 — ПОЛЁТ И ЕСТЬ ВАЛИК", Smoke,
-            Tracking => 0.6);
-      declare
-         X : Float := Right_X - Type_Faces.Width (Meta, "ЗНАМЕНАТЕЛЬ — АККОРД", 0.6);
-      begin
-         Draw (Meta, X, 112.0, "ЗНАМЕНАТЕЛЬ — АККОРД", Smoke, Tracking => 0.6);
-         Ring (X - 14.0, 107.0, 5.0, 1.4, Chalk);
-         X := X - 40.0 - Type_Faces.Width (Meta, "ЧИСЛИТЕЛЬ — МЕЛОДИЯ", 0.6);
-         Draw (Meta, X, 112.0, "ЧИСЛИТЕЛЬ — МЕЛОДИЯ", Smoke, Tracking => 0.6);
-         Disc (X - 14.0, 107.0, 5.5, Chalk);
-         X := X - 40.0 - Type_Faces.Width (Meta, "КРЫЛО — ГРЕБЁНКА", 0.6);
-         Draw (Meta, X, 112.0, "КРЫЛО — ГРЕБЁНКА", Smoke, Tracking => 0.6);
-         Rect (X - 22.0, 106.0, X - 6.0, 108.0, Chalk);
-      end;
-      Draw_Lens (Position, Leave);
-      Draw_Lens (Position - Float (Degrees), Return_To_Start);
-      Draw_Ribbon (Position, Leave, Pins);
-      Draw_Plane (Position, Leave, Pins);
-      Draw_Plane (Position - Float (Degrees), Return_To_Start, Pins);
-      Draw_Scope (Position, Pins);
-   end Draw_Flight;
+   end Draw_Flight_Panel;
 
    ------------------------------------------------------------------------
    --  Поле 02: программа
@@ -873,12 +979,22 @@ package body Box is
 
    ------------------------------------------------------------------------
 
-   procedure Draw (Angle : Degree; Fraction : Float) is
-      Position : constant Float   := Float (Angle) + Fraction;
-      Step     : constant Natural := Natural (Angle);
+   ------------------------------------------------------------------------
+   --  Кадр: сцена под камерой, поверх — поля на бумаге.
+
+   type Region is (Everything, Number_Band, Program_Field, Flight_Field, Stage);
+
+   procedure Compose (Position : Float; V : View) is
+      Step : constant Natural := Natural (Float'Floor (Float'Max (0.0, Position))) mod Degrees;
       Now  : constant Moment  := Moment_At (Step);
    begin
       Clear (Obsidian);
+      Cam := V;
+      Draw_Stage (Position);
+
+      Rect (0.0, 0.0, Float (Canvas.Width), Bar_Y, Obsidian);
+      Rect (0.0, Bar_Y, Column_X, Band_Y, Obsidian);
+      Rect (0.0, Band_Y, Float (Canvas.Width), Float (Canvas.Height), Obsidian);
 
       --  Каркас: линия и есть вёрстка.
       H_Line (0.0, Float (Canvas.Width), Bar_Y, Graphite);
@@ -886,11 +1002,149 @@ package body Box is
       V_Line (Column_X, Bar_Y, Band_Y, Graphite);
       H_Line (0.0, Column_X, Split_Y, Graphite);
 
-      Draw_Flight (Position, Step);
+      Draw_Flight_Panel (Step);
       Draw_Program (Now, Step);
       Draw_Top (Step);
       Draw_Now (Now, Position);
+   end Compose;
+
+   procedure Draw (Angle : Degree; Fraction : Float) is
+      Position : constant Float := Float (Angle) + Fraction;
+   begin
+      Compose (Position, Follow (Position, Main_Zoom));
    end Draw;
+
+   ------------------------------------------------------------------------
+   --  Первая минута: рассказ склейкой планов из этого же полёта,
+   --  потом камера находит самолёт у начала полосы.
+
+   Shot_Seconds : constant Float := 7.5;
+   Shots        : constant := 8;
+
+   function Caption (K : Positive; L : Positive) return String is
+   begin
+      case K * 10 + L is
+         when 11 => return "Восточный Лондон. 29 ноября 2026, 16:59 UTC.";
+         when 12 => return "Рейс LGL4604 в начале полосы";
+         when 13 => return "аэропорта Лондон-Сити.";
+         when 21 => return "1843 год. Ада Лавлейс пишет программу";
+         when 22 => return "для вычисления чисел Бернулли —";
+         when 23 => return "первую опубликованную программу.";
+         when 24 => return "Это число — из её «Примечания G».";
+         when 31 => return "Её именем назван язык Ада.";
+         when 32 => return "На нём написана эта шкатулка:";
+         when 33 => return "цикл набивает валик цифрами чисел.";
+         when 41 => return "Каждая цифра — штифт.";
+         when 42 => return "Двадцать дорожек — двадцать язычков.";
+         when 43 => return "Знаменатель звучит аккордом,";
+         when 44 => return "числитель — мелодией.";
+         when 51 => return "Валик — это сам полёт.";
+         when 52 => return "Он задаёт размер: прямо — 4/4,";
+         when 53 => return "набор высоты — 3/4, разворот — 5/4.";
+         when 61 => return "Крыло — гребёнка.";
+         when 62 => return "Штифт задевает язычок —";
+         when 63 => return "и звучит нота.";
+         when 71 => return "Звука нет, но он виден.";
+         when 72 => return "Волны расходятся по карте";
+         when 73 => return "и отражаются от данных полёта.";
+         when 81 => return "Три минуты взлёта.";
+         when 82 => return "Пятьдесят чисел Бернулли.";
+         when 83 => return "Одна программа на Аде.";
+         when others => return "";
+      end case;
+   end Caption;
+
+   procedure Spotlight (R : Region) is
+      X0, Y0, X1, Y1 : Float;
+      Dim : constant Float := 0.8;
+   begin
+      case R is
+         when Everything    => return;
+         when Number_Band   => X0 := 0.0;      Y0 := Band_Y;  X1 := 1920.0;   Y1 := 1080.0;
+         when Program_Field => X0 := 0.0;      Y0 := Split_Y; X1 := Column_X; Y1 := Band_Y;
+         when Flight_Field  => X0 := 0.0;      Y0 := Bar_Y;   X1 := Column_X; Y1 := Split_Y;
+         when Stage         => X0 := Column_X; Y0 := Bar_Y;   X1 := 1920.0;   Y1 := Band_Y;
+      end case;
+      Rect (0.0, 0.0, 1920.0, Y0, Obsidian, Dim);
+      Rect (0.0, Y1, 1920.0, 1080.0, Obsidian, Dim);
+      Rect (0.0, Y0, X0, Y1, Obsidian, Dim);
+      Rect (X1, Y0, 1920.0, Y1, Obsidian, Dim);
+   end Spotlight;
+
+   procedure Draw_Intro (Frame : Natural) is
+      T     : constant Float := Float (Frame) / 30.0;
+      K     : constant Positive := Positive'Min (Shots, Natural (Float'Floor (T / Shot_Seconds)) + 1);
+      Local : constant Float := T - Float (K - 1) * Shot_Seconds;
+      E     : constant Float := Local / Shot_Seconds;
+      Smooth : constant Float := E * E * (3.0 - 2.0 * E);
+      B8    : constant Float := Float (Phrase_Of (8).Start);
+      Position : Float;
+      V     : View;
+      Spot  : Region;
+      Over_Stage : Boolean;          --  подпись поверх сцены или поверх левой колонки
+      Alpha : Float;
+      Wide  : constant View := (1310.0, 452.0, 1.0);
+   begin
+      case K is
+         when 1 =>
+            Position := 0.0;
+            V := (Wide.X, Wide.Y, 0.95 + 0.1 * Smooth);
+            Spot := Everything;  Over_Stage := False;
+         when 2 =>
+            Position := B8 - 0.6 + 0.45 * Local;
+            V := Follow (Position, Main_Zoom);
+            Spot := Number_Band; Over_Stage := True;
+         when 3 =>
+            Position := 96.0 + 2.0 * Local;
+            V := Follow (Position, Main_Zoom);
+            Spot := Program_Field; Over_Stage := True;
+         when 4 =>
+            Position := 128.0 + 1.0 * Local;
+            V := (Ribbon_X (150, 0.0), Ribbon_Y (150, 0.0), 5.0 + 0.6 * Smooth);
+            Spot := Stage;       Over_Stage := False;
+         when 5 =>
+            Position := 160.0 + 2.0 * Local;
+            V := Follow (Position, 2.2);
+            Spot := Flight_Field; Over_Stage := True;
+         when 6 =>
+            Position := 204.0 + 1.0 * Local;
+            V := Follow (Position, 6.5);
+            Spot := Stage;       Over_Stage := False;
+         when 7 =>
+            Position := 246.0 + 2.0 * Local;
+            V := Follow (Position, 1.7);
+            Spot := Stage;       Over_Stage := False;
+         when others =>
+            Position := 0.0;
+            declare
+               F : constant View := Follow (0.0, Main_Zoom);
+            begin
+               V := (Wide.X + (F.X - Wide.X) * Smooth, Wide.Y + (F.Y - Wide.Y) * Smooth,
+                     Exp (Log (1.05) + (Log (Main_Zoom) - Log (1.05)) * Smooth));
+            end;
+            Spot := Everything;  Over_Stage := False;
+      end case;
+
+      Compose (Position, V);
+      Spotlight (Spot);
+
+      --  Подпись: проявляется за полсекунды; в последнем плане уходит,
+      --  и камера передаёт самолёт основной части.
+      Alpha := Clamp (Local / 0.5)
+        * (if K = Shots then Clamp ((Shot_Seconds - 1.2 - Local) / 1.0) else 1.0);
+      declare
+         X  : constant Float := (if Over_Stage then Column_X + 60.0 else Margin);
+         Y  : constant Float := (if Over_Stage then 470.0 else 470.0);
+         W  : constant Float := (if Over_Stage then 900.0 else 640.0);
+      begin
+         Rect (X - 20.0, Y - 70.0, X - 20.0 + W, Y + 150.0, Obsidian, 0.9 * Alpha);
+         Rect (X - 20.0, Y - 70.0, X - 17.0, Y + 150.0, Signal, Alpha);
+         Draw (Meta, X, Y - 40.0, "0" & Image (K) & " / 08", Smoke, Alpha, Tracking => 0.6);
+         for L in 1 .. 4 loop
+            Draw (Title, X, Y + Float (L - 1) * 40.0, Caption (K, L), Chalk, Alpha);
+         end loop;
+      end;
+   end Draw_Intro;
 
 begin
    Build_Geometry;
