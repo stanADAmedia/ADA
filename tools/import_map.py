@@ -98,6 +98,19 @@ for kind, l in lines:
     out += np.asarray(l, "<f4").tobytes()
 out += struct.pack("<HHfff", W, H, x0, y0, 1.0) + mask.tobytes()
 Path("assets/map.bin").write_bytes(out)
+
+# Elevation on the world grid, 2 world pixels per cell, decimetres (u16),
+# for the woven sheet of the second work (src/loom.adb).
+gx2, gy2 = np.meshgrid(np.arange(0, W, 2) + 1.0 + x0, np.arange(0, H, 2) + 1.0 + y0)
+lon2 = (w["cx"] + (gx2 - w["x_mid"]) / w["scale"]) / w["k"]
+lat2 = w["cy"] - (gy2 - w["y_mid"]) / w["scale"]
+col2 = (lon2 + 180) / 360 * nn - xs.start * 256
+row2 = (1 - np.arcsinh(np.tan(np.radians(lat2))) / math.pi) / 2 * nn - ys.start * 256
+e2 = ndimage.map_coordinates(smooth, [row2, col2], order=1, mode="nearest")
+dm = np.clip(np.round(e2 * 10), 0, 65535).astype("<u2")
+Path("assets/elev.bin").write_bytes(
+    b"ELV1" + struct.pack("<HHfff", dm.shape[1], dm.shape[0], x0, y0, 2.0) + dm.tobytes())
+print("elevation grid", dm.shape, "range m", dm.min() / 10, dm.max() / 10)
 print("polylines", len(lines), "points", sum(len(l) for _, l in lines),
       "mask", W, H, "bytes", len(out))
 print("runway world", [tuple(round(v, 1) for v in p) for p in rw[:4]])

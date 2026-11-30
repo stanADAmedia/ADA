@@ -1,0 +1,677 @@
+with Ada.Directories;
+with Ada.Numerics;
+with Ada.Numerics.Elementary_Functions;
+with Ada.Streams.Stream_IO;
+with Ada.Strings.Fixed;
+with Interfaces;
+with Bernoulli;
+with Canvas;
+with Flight;
+with Map;
+with Score;
+with Type_Faces;
+
+package body Loom is
+
+   use Ada.Numerics.Elementary_Functions;
+   use Canvas;
+   use Score;
+   use Type_Faces;
+
+   subtype Index is Bernoulli.Index;
+
+   --  Палитра шкатулки: бумага, чернила, коралл.
+   Paper    : constant Color := Hex (16#ECE8E2#);
+   Ink      : constant Color := Hex (16#1C1B19#);
+   Smoke    : constant Color := Hex (16#6C675F#);
+   Graphite : constant Color := Hex (16#A39D94#);
+   Iron     : constant Color := Hex (16#B7B1A8#);
+   Quiet    : constant Color := Hex (16#8E887F#);
+   Coral    : constant Color := Hex (16#F0503B#);
+   Card_C   : constant Color := Hex (16#E3DDD3#);
+
+   --  Нити.
+   Warp_C   : constant Color := Hex (16#5E5A53#);
+   Weft_C   : constant Color := Hex (16#F3EFE9#);
+   Water_C  : constant Color := Hex (16#C6D2D1#);
+
+   Margin   : constant Float := 40.0;
+   Bar_Y    : constant Float := 76.0;
+   Band_Y   : constant Float := 820.0;
+   Column_X : constant Float := 700.0;
+   Split_Y  : constant Float := 392.0;
+   Right_X  : constant Float := 1880.0;
+
+   Threads : constant := 360;              --  нити основы
+   Picks   : constant := Degrees;          --  утки: шаги валика
+   Cell    : constant Float := 3.0;        --  пикселей на нить
+   Cloth_X : constant Float := Column_X + (1220.0 - Float (Threads) * Cell) / 2.0;
+   Fell_Y  : constant Float := 330.0;      --  опушка: где уток прибивается
+   Beam_Y  : constant Float := 140.0;      --  навой основы
+   Heddle_Y : constant Float := 236.0;     --  глазки ремизок
+
+   Frames_Per_Pick : constant := 15;
+
+   function Clamp (X : Float) return Float is (Float'Max (0.0, Float'Min (1.0, X)));
+   function Image (N : Natural) return String is
+     (Ada.Strings.Fixed.Trim (Natural'Image (N), Ada.Strings.Left));
+
+   ------------------------------------------------------------------------
+   --  Партитура по шагам: какое число и какая цифра звучат на шаге.
+
+   type Note_Kind is (Silence, Chord_Step, Digit_Step, Breath, Coda);
+   type Note is record
+      Kind  : Note_Kind := Coda;
+      N     : Index := 0;
+      Digit : Natural := 0;     --  номер цифры числителя, с 1
+      Start : Natural := 0;
+   end record;
+
+   function Note_At (Step : Natural) return Note is
+   begin
+      for N in Index loop
+         declare
+            Ph : constant Phrase  := Phrase_Of (N);
+            F  : constant Natural := Natural (Ph.Start);
+            K  : constant Integer := Step - F;
+         begin
+            if K in 0 .. Ph.Length - 1 then
+               if Bernoulli.Is_Zero (N) then
+                  return (Silence, N, 0, F);
+               elsif K = 0 then
+                  return (Chord_Step, N, 0, F);
+               elsif K = Ph.Length - 1 then
+                  return (Breath, N, 0, F);
+               else
+                  return (Digit_Step, N, K, F);
+               end if;
+            end if;
+         end;
+      end loop;
+      return (Kind => Coda, others => <>);
+   end Note_At;
+
+   --  Цифра на шаге: 0 .. 9; вне мелодии — 0.
+   function Digit_At (Step : Natural) return Natural is
+      Nt : constant Note := Note_At (Step);
+   begin
+      if Nt.Kind = Digit_Step then
+         declare
+            Num : constant String := Bernoulli.Numerator_Digits (Nt.N);
+         begin
+            return Character'Pos (Num (Num'First + Nt.Digit - 1)) - Character'Pos ('0');
+         end;
+      end if;
+      return 0;
+   end Digit_At;
+
+   ------------------------------------------------------------------------
+   --  Рельеф: сетка высот на листе (assets/elev.bin, tools/import_map.py).
+
+   type Height_Grid is array (Natural range <>) of Float;
+   type Grid_Access is access Height_Grid;
+   Elev : Grid_Access;
+   EW, EH : Natural := 0;
+   EX0, EY0, EStep : Float := 0.0;
+
+   procedure Load_Elevation (Path : String) is
+      use Ada.Streams, Ada.Streams.Stream_IO, Interfaces;
+      Size : constant Stream_Element_Offset :=
+        Stream_Element_Offset (Ada.Directories.Size (Path));
+      type Data_Access is access Stream_Element_Array;
+      Data : constant Data_Access := new Stream_Element_Array (0 .. Size - 1);
+      File : File_Type;
+      Last : Stream_Element_Offset;
+      Pos  : Stream_Element_Offset := 4;
+      function U8 return Natural is
+         V : constant Natural := Natural (Data (Pos));
+      begin
+         Pos := Pos + 1;
+         return V;
+      end U8;
+      function U16 return Natural is (U8 + 256 * U8);
+      function F32 return Float is
+         B : Unsigned_32 := 0;
+      begin
+         for I in 0 .. 3 loop
+            B := B or Shift_Left (Unsigned_32 (U8), 8 * I);
+         end loop;
+         declare
+            F : Float with Import, Address => B'Address;
+         begin
+            return F;
+         end;
+      end F32;
+   begin
+      Open (File, In_File, Path);
+      Read (File, Data.all, Last);
+      Close (File);
+      EW := U16; EH := U16;
+      EX0 := F32; EY0 := F32; EStep := F32;
+      Elev := new Height_Grid (0 .. EW * EH - 1);
+      for I in Elev'Range loop
+         Elev (I) := Float (U16) / 10.0;
+      end loop;
+   end Load_Elevation;
+
+   function Height (WX, WY : Float) return Float is
+      GX : constant Float := Float'Max (0.0, Float'Min (Float (EW) - 1.01, (WX - EX0) / EStep - 0.5));
+      GY : constant Float := Float'Max (0.0, Float'Min (Float (EH) - 1.01, (WY - EY0) / EStep - 0.5));
+      IX : constant Natural := Natural (Float'Floor (GX));
+      IY : constant Natural := Natural (Float'Floor (GY));
+      FX : constant Float := GX - Float (IX);
+      FY : constant Float := GY - Float (IY);
+      function E (I, J : Natural) return Float is (Elev (J * EW + I));
+   begin
+      return (E (IX, IY) * (1.0 - FX) + E (IX + 1, IY) * FX) * (1.0 - FY)
+           + (E (IX, IY + 1) * (1.0 - FX) + E (IX + 1, IY + 1) * FX) * FY;
+   end Height;
+
+   ------------------------------------------------------------------------
+   --  Ткань. Нить основы I и уток S: поднята ли основа и какой уток.
+
+   type Weft_Kind is (Plain_Weft, Water_Weft, Coral_Weft);
+   type Warp_Kind is (Plain_Warp, Ribbon_Edge, Track_Warp);
+
+   type Lift_Table is array (0 .. Picks - 1, 0 .. Threads - 1) of Boolean;
+   type Weft_Table is array (0 .. Picks - 1, 0 .. Threads - 1) of Weft_Kind;
+   type Lift_Access is access Lift_Table;
+   type Weft_Access is access Weft_Table;
+   Lifted : constant Lift_Access := new Lift_Table;
+   Wefts  : constant Weft_Access := new Weft_Table;
+   Warps  : array (0 .. Threads - 1) of Warp_Kind := [others => Plain_Warp];
+
+   Center   : constant := Threads / 2;    --  ось трека между нитями 179 и 180
+   Lane_T   : constant := 4;              --  нитей на дорожку
+   Gap_T    : constant := 4;              --  зазор между регистрами
+   Spread   : constant Float := 1.3;      --  точек листа на нить
+
+   --  Первая нить дорожки P (верхний регистр — слева по курсу, как в шкатулке).
+   function Lane_First (P : Pitch) return Natural is
+     (if P in High_Register
+      then Center - Gap_T / 2 - (Natural (P) - 9) * Lane_T
+      else Center + Gap_T / 2 + (9 - Natural (P)) * Lane_T);
+
+   Ribbon_Left  : constant := Center - Gap_T / 2 - 10 * Lane_T - 1;
+   Ribbon_Right : constant := Center + Gap_T / 2 + 10 * Lane_T;
+
+   --  Переплетение по плотности основы V (0 — светло, 1 — темно).
+   --  Цифра числа D сдвигает раппорт: узор ткани меняется вместе с числом.
+   function Lift (I, S, D : Natural; V : Float) return Boolean is
+      Twill : constant Natural := (I + S + D) mod 4;
+      Satin : constant Natural := (3 * I + S + D) mod 8;
+   begin
+      if V < 0.2 then
+         return Satin = 0;          --  уточный атлас
+      elsif V < 0.4 then
+         return Twill = 0;          --  саржа 1/3
+      elsif V < 0.6 then
+         return Twill < 2;          --  саржа 2/2
+      elsif V < 0.8 then
+         return Twill /= 0;         --  саржа 3/1
+      else
+         return Satin /= 0;         --  основный атлас
+      end if;
+   end Lift;
+
+   CX, CY, TX, TY : array (0 .. Picks - 1) of Float;
+
+   procedure Prepare (Elevation_Path : String) is
+      L : Float;
+      A, B : Natural;
+   begin
+      Load_Elevation (Elevation_Path);
+      for S in 0 .. Picks - 1 loop
+         CX (S) := Flight.Steps (S).Map_X;
+         CY (S) := Flight.Steps (S).Map_Y;
+      end loop;
+      for S in 0 .. Picks - 1 loop
+         A := Integer'Max (S - 3, 0);
+         B := Integer'Min (S + 3, Picks - 1);
+         TX (S) := CX (B) - CX (A);
+         TY (S) := CY (B) - CY (A);
+         L := Sqrt (TX (S) ** 2 + TY (S) ** 2);
+         if L < 0.01 then
+            TX (S) := Sin (Float (Flight.Steps (S).Track), 360.0);
+            TY (S) := -Cos (Float (Flight.Steps (S).Track), 360.0);
+         else
+            TX (S) := TX (S) / L;
+            TY (S) := TY (S) / L;
+         end if;
+      end loop;
+
+      Warps (Ribbon_Left) := Ribbon_Edge;
+      Warps (Ribbon_Right) := Ribbon_Edge;
+      Warps (Center - 1) := Track_Warp;
+      Warps (Center) := Track_Warp;
+
+      for S in 0 .. Picks - 1 loop
+         declare
+            D    : constant Natural := Digit_At (S);
+            Bar  : constant Boolean := Flight.Steps (S).Beat = 1;
+         begin
+            for I in 0 .. Threads - 1 loop
+               declare
+                  O  : constant Float := (Float (I) - Float (Center) + 0.5) * Spread;
+                  WX : constant Float := CX (S) + TY (S) * O;
+                  WY : constant Float := CY (S) - TX (S) * O;
+                  H  : constant Float := Height (WX, WY);
+                  HE : constant Float := Height (WX + 3.0, WY);
+                  HN : constant Float := Height (WX, WY - 3.0);
+                  Shade : constant Float := Clamp (0.5 + (HE - H) * 0.5 - (HN - H) * 0.5);
+                  V  : constant Float := Clamp (0.05 + 0.5 * (H - 130.0) / 120.0
+                                                + 0.3 * (Shade - 0.5));
+                  Cn : constant Boolean :=
+                    Natural (Float'Floor (H / 10.0)) /= Natural (Float'Floor (HE / 10.0))
+                    or else Natural (Float'Floor (H / 10.0)) /= Natural (Float'Floor (HN / 10.0));
+                  Wt : constant Float := Map.Water (WX, WY);
+                  In_Ribbon : constant Boolean := I > Ribbon_Left and then I < Ribbon_Right;
+               begin
+                  Wefts (S, I) := (if Wt > 0.5 then Water_Weft else Plain_Weft);
+                  if Warps (I) /= Plain_Warp then
+                     Lifted (S, I) := (S + I) mod 2 = 0;
+                  elsif In_Ribbon then
+                     --  Лента партитуры: светлое полотно, такт — плотный ряд.
+                     Lifted (S, I) := (if Bar then (S + I) mod 2 = 0 else Lift (I, S, D, 0.1));
+                  elsif Cn and then Wt <= 0.5 then
+                     Lifted (S, I) := True;       --  горизонталь — нить основы сверху
+                  else
+                     Lifted (S, I) := Lift (I, S, D, (if Wt > 0.5 then 0.05 else V));
+                  end if;
+               end;
+            end loop;
+         end;
+      end loop;
+
+      --  Штифты — коралловые стежки на своих дорожках.
+      for P of Score.Pins loop
+         declare
+            S  : constant Natural := Natural (P.At_Degree);
+            F0 : constant Natural := Lane_First (P.Note);
+         begin
+            for I in F0 .. F0 + Lane_T - 1 loop
+               if P.Kind = Numerator or else I = F0 or else I = F0 + Lane_T - 1 then
+                  Wefts (S, I) := Coral_Weft;
+                  Lifted (S, I) := False;
+               end if;
+            end loop;
+         end;
+      end loop;
+   end Prepare;
+
+   ------------------------------------------------------------------------
+   --  Рисование ткани: клетка нить × уток, Size пикселей.
+
+   procedure Draw_Cell (X, Y, Size : Float; S, I : Natural; Alpha : Float := 1.0) is
+      Up : constant Boolean := Lifted (S, I);
+      W  : constant Color := (case Warps (I) is
+                                when Track_Warp  => Coral,
+                                when Ribbon_Edge => Ink,
+                                when Plain_Warp  => Warp_C);
+      F  : constant Color := (case Wefts (S, I) is
+                                when Coral_Weft => Coral,
+                                when Water_Weft => Water_C,
+                                when Plain_Weft => Weft_C);
+   begin
+      if Up then
+         Rect (X, Y, X + Size, Y + Size, W, Alpha);
+         if Size >= 3.0 then
+            Rect (X + Size - 1.0, Y, X + Size, Y + Size, Mix (W, Ink, 0.35), Alpha);
+         end if;
+      else
+         Rect (X, Y, X + Size, Y + Size, F, Alpha);
+         if Size >= 3.0 then
+            Rect (X, Y + Size - 1.0, X + Size, Y + Size, Mix (F, Warp_C, 0.18), Alpha);
+         end if;
+      end if;
+   end Draw_Cell;
+
+   --  Станок во время утка S, доля F: основа, ремизки, бёрдо, челнок, ткань.
+   procedure Draw_Loom (S : Natural; F : Float) is
+      Shuttle_F : constant Float := Clamp ((F - 0.08) / 0.72);
+      Forward   : constant Boolean := S mod 2 = 0;
+      Done_To   : constant Float := (if Forward then Shuttle_F else 1.0 - Shuttle_F);
+      Beat      : constant Float := Clamp ((F - 0.82) / 0.18);
+      Y, X      : Float;
+   begin
+      --  Навой и нити основы до опушки.
+      Rect (Cloth_X - 20.0, Beam_Y - 14.0, Cloth_X + Float (Threads) * Cell + 20.0, Beam_Y,
+            Ink, 0.9);
+      for I in 0 .. Threads - 1 loop
+         X := Cloth_X + Float (I) * Cell + 1.0;
+         declare
+            Up : constant Boolean := Lifted (S, I);
+            C  : constant Color := (case Warps (I) is
+                                      when Track_Warp  => Coral,
+                                      when Ribbon_Edge => Ink,
+                                      when Plain_Warp  => Warp_C);
+            Lift_Px : constant Float := (if Up then -6.0 else 6.0) * (1.0 - Beat);
+         begin
+            Rect (X, Beam_Y, X + 1.0, Heddle_Y + Lift_Px, C, 0.45);
+            Rect (X, Heddle_Y + Lift_Px, X + 1.0, Fell_Y, C, (if Up then 0.85 else 0.35));
+            Rect (X - 0.5, Heddle_Y + Lift_Px - 1.5, X + 1.5, Heddle_Y + Lift_Px + 1.5,
+                  (if Up then Ink else Graphite));
+         end;
+      end loop;
+      Draw (Meta, Cloth_X - 20.0, Beam_Y - 24.0, "НАВОЙ · 360 НИТЕЙ ОСНОВЫ", Smoke,
+            Tracking => 0.6);
+      Rect (Cloth_X - 24.0, Heddle_Y - 34.0,
+            Cloth_X + Type_Faces.Width (Meta, "РЕМИЗКИ: ПОДНЯТЫ НИТИ, ПРОБИТЫЕ В КАРТЕ", 0.6),
+            Heddle_Y - 12.0, Paper, 0.92);
+      Draw (Meta, Cloth_X - 20.0, Heddle_Y - 18.0, "РЕМИЗКИ: ПОДНЯТЫ НИТИ, ПРОБИТЫЕ В КАРТЕ",
+            Smoke, Tracking => 0.6);
+
+      --  Ткань: вытканные ряды сползают вниз, текущий ряд растёт за челноком.
+      for R in reverse Integer'Max (0, S - 170) .. S loop
+         Y := Fell_Y + (Float (S) - Float (R) - 1.0 + Beat) * Cell;
+         if Y < Band_Y then
+            for I in 0 .. Threads - 1 loop
+               declare
+                  P : constant Float := (Float (I) + 0.5) / Float (Threads);
+               begin
+                  if R < S or else (if Forward then P <= Done_To else P >= Done_To) then
+                     Draw_Cell (Cloth_X + Float (I) * Cell, Y, Cell, R, I);
+                  end if;
+               end;
+            end loop;
+         end if;
+      end loop;
+
+      --  Бёрдо прибивает уток к опушке.
+      Y := Fell_Y - 16.0 + 12.0 * Beat;
+      Rect (Cloth_X - 20.0, Y, Cloth_X + Float (Threads) * Cell + 20.0, Y + 4.0, Ink);
+      for I in 0 .. Threads / 6 loop
+         Rect (Cloth_X + Float (I) * 6.0 * Cell, Y - 10.0, Cloth_X + Float (I) * 6.0 * Cell + 1.0,
+               Y, Ink, 0.6);
+      end loop;
+
+      --  Челнок — коралл; тянет уток через зев.
+      if Shuttle_F > 0.0 and then Shuttle_F < 1.0 then
+         X := Cloth_X - 60.0 + (Float (Threads) * Cell + 120.0) * Done_To;
+         Rect (X - 34.0, Fell_Y - 9.0, X + 34.0, Fell_Y + 1.0, Coral);
+         Disc (X - 34.0, Fell_Y - 4.0, 5.0, Coral);
+         Disc (X + 34.0, Fell_Y - 4.0, 5.0, Coral);
+         Rect (X - 18.0, Fell_Y - 6.0, X + 18.0, Fell_Y - 3.0, Paper, 0.7);
+      end if;
+      Rect (Cloth_X - 24.0, Band_Y - 30.0,
+            Cloth_X + Type_Faces.Width (Meta, "ТКАНЬ: РЕЛЬЕФ ПОД ВЗЛЁТОМ, ПО СЕРЕДИНЕ — ПАРТИТУРА", 0.6),
+            Band_Y - 6.0, Paper, 0.92);
+      Draw (Meta, Cloth_X - 20.0, Band_Y - 13.0,
+            "ТКАНЬ: РЕЛЬЕФ ПОД ВЗЛЁТОМ, ПО СЕРЕДИНЕ — ПАРТИТУРА", Smoke, Tracking => 0.6);
+   end Draw_Loom;
+
+   ------------------------------------------------------------------------
+   --  Поле 01: колода перфокарт. Дырка — поднятая нить основы.
+
+   procedure Draw_Card (S : Natural; Y0, Alpha : Float) is
+      Cols : constant := 36;
+      Rows : constant := 10;
+      X0   : constant Float := Margin + 4.0;
+      Step : constant Float := 16.6;
+   begin
+      Round_Box (X0 - 14.0, Y0 - 12.0, X0 + Float (Cols) * Step + 4.0,
+                 Y0 + Float (Rows) * Step + 4.0, 6.0, Card_C, Alpha => Alpha);
+      Round_Box (X0 - 14.0, Y0 - 12.0, X0 + Float (Cols) * Step + 4.0,
+                 Y0 + Float (Rows) * Step + 4.0, 6.0, Graphite, Thick => 1.0, Alpha => Alpha);
+      for I in 0 .. Threads - 1 loop
+         declare
+            HX : constant Float := X0 + Float (I mod Cols) * Step + 4.0;
+            HY : constant Float := Y0 + Float (I / Cols) * Step + 4.0;
+         begin
+            if Lifted (S, I) then
+               Disc (HX, HY, 4.6,
+                     (if Warps (I) = Track_Warp or else Wefts (S, I) = Coral_Weft
+                      then Coral else Ink), Alpha);
+            else
+               Ring (HX, HY, 4.0, 1.0, Iron, Alpha);
+            end if;
+         end;
+      end loop;
+   end Draw_Card;
+
+   procedure Draw_Cards (S : Natural; F : Float) is
+      Gap : constant Float := 196.0;
+   begin
+      Draw (Meta, Margin, 112.0, "01 — ПЕРФОКАРТА УТКА " & Image (S) & " ИЗ 360", Smoke,
+            Tracking => 0.6);
+      declare
+         Slide : constant Float := Clamp ((F - 0.82) / 0.18);
+         E     : constant Float := Slide * Slide * (3.0 - 2.0 * Slide);
+      begin
+         Draw_Card (S, 150.0 - E * Gap, 1.0 - E);
+         if S + 1 < Picks then
+            Draw_Card (S + 1, 150.0 + (1.0 - E) * Gap, 0.35 + 0.65 * E);
+         end if;
+      end;
+      Rect (0.0, Bar_Y + 1.0, Column_X, 128.0, Paper);
+      Draw (Meta, Margin, 112.0, "01 — ПЕРФОКАРТА УТКА " & Image (S) & " ИЗ 360", Smoke,
+            Tracking => 0.6);
+      Rect (0.0, Split_Y - 40.0, Column_X, Band_Y, Paper);
+      H_Line (0.0, Column_X, Split_Y, Graphite);
+      declare
+         Nt : constant Note := Note_At (S);
+         D  : constant Natural := Digit_At (S);
+      begin
+         Draw (Small, Margin, Split_Y - 16.0,
+               (if Nt.Kind = Digit_Step
+                then "Цифра " & Image (D) & " сдвигает переплетение на " & Image (D) & " нит."
+                elsif Nt.Kind = Chord_Step then "Аккорд знаменателя — стежки-кольца."
+                else "Пауза — ткань без стежков."), Smoke);
+      end;
+   end Draw_Cards;
+
+   ------------------------------------------------------------------------
+   --  Поле 02: программа станка — та самая функция переплетения.
+
+   function Program_Line (L : Positive) return String is
+   begin
+      case L is
+         when 1 => return "function Lift (I, S, D : Natural; V : Float)";
+         when 2 => return "  return Boolean is";
+         when 3 => return "   Twill : constant Natural := (I + S + D) mod 4;";
+         when 4 => return "   Satin : constant Natural := (3 * I + S + D) mod 8;";
+         when 5 => return "begin";
+         when 6 => return "   if V < 0.2 then return Satin = 0;";
+         when 7 => return "   elsif V < 0.4 then return Twill = 0;";
+         when 8 => return "   elsif V < 0.6 then return Twill < 2;";
+         when 9 => return "   elsif V < 0.8 then return Twill /= 0;";
+         when 10 => return "   else return Satin /= 0;";
+         when 11 => return "   end if;";
+         when 12 => return "end Lift;";
+         when others => return "";
+      end case;
+   end Program_Line;
+
+   procedure Draw_Program (S : Natural; F : Float) is
+      Active : constant Positive := 6 + Natural (Float'Floor (F * 4.99));
+      Y : Float;
+   begin
+      Draw (Meta, Margin, 428.0, "02 — ПРОГРАММА СТАНКА НА АДЕ", Smoke, Tracking => 0.6);
+      for L in 1 .. 12 loop
+         Y := 462.0 + Float (L - 1) * 23.0;
+         if L = Active then
+            Round_Box (Margin + 26.0, Y - 17.0, Column_X - 20.0, Y + 7.0, 4.0, Graphite,
+                       Thick => 1.0);
+            V_Line (Margin - 12.0, Y - 15.0, Y + 5.0, Coral);
+            V_Line (Margin - 11.0, Y - 15.0, Y + 5.0, Coral);
+         end if;
+         if Program_Line (L)'Length > 0 then
+            Draw (Meta, Margin + 8.0, Y - 1.0, Image (L), Iron);
+            Draw (Code, Margin + 36.0, Y, Program_Line (L),
+                  (if L = Active then Ink elsif L in 1 .. 4 then Smoke else Quiet));
+         end if;
+      end loop;
+      Draw (Code, Margin, 790.0, "S = " & Image (S) & "   D = " & Image (Digit_At (S))
+            & "   I = 0 .. 359", Smoke);
+   end Draw_Program;
+
+   ------------------------------------------------------------------------
+   --  Поле 04: число, которое ткётся сейчас.
+
+   procedure Draw_Number (S : Natural; F : Float) is
+      Nt   : constant Note := Note_At (S);
+      Base : constant Float := 952.0;
+      Pen  : Float := Margin;
+      Adv  : Float;
+   begin
+      Draw (Meta, Margin, 862.0, "04 — СЕЙЧАС ТКЁТСЯ", Smoke, Tracking => 0.6);
+      if Nt.Kind = Coda then
+         Draw (Title, Margin, 950.0, "Последние утки — без стежков: валик отыграл.", Smoke);
+         return;
+      end if;
+      declare
+         Num : constant String := Bernoulli.Numerator_Digits (Nt.N);
+         Den : constant String := Bernoulli.Denominator_Digits (Nt.N);
+         procedure Put (Ch : Character; At_Step : Natural) is
+            Played : constant Boolean := S >= At_Step;
+            C : constant Color :=
+              (if S = At_Step and then Ch /= '/' then Coral elsif Played then Ink else Iron);
+            Code_Point : constant Natural := (if Ch = '-' then 16#2212# else Character'Pos (Ch));
+         begin
+            Draw_Char (Display, Pen, Base, Code_Point, C, 1.0, Adv);
+            Pen := Pen + Adv - 0.86;
+         end Put;
+      begin
+         Draw (Display, Pen, Base, "B" & Subscript (Natural (Nt.N)), Ink, 1.0, -0.86);
+         Pen := Pen + Type_Faces.Width (Display, "B" & Subscript (Natural (Nt.N)), -0.86) + 30.0;
+         Draw (Display, Pen, Base, "=", Iron);
+         Pen := Pen + Type_Faces.Width (Display, "=") + 30.0;
+         if Bernoulli.Is_Zero (Nt.N) then
+            Draw (Display, Pen, Base, "0", Iron);
+         else
+            if Bernoulli.Is_Negative (Nt.N) then
+               Put ('-', Nt.Start);
+            end if;
+            for I in Num'Range loop
+               Put (Num (I), Nt.Start + 1 + (I - Num'First));
+            end loop;
+            if Den /= "1" then
+               Pen := Pen + 10.0;
+               Put ('/', Nt.Start);
+               Pen := Pen + 10.0;
+               for C of Den loop
+                  Put (C, Nt.Start);
+               end loop;
+            end if;
+         end if;
+      end;
+      Draw (Body_Text, Margin, 1030.0,
+            "Каждая цифра — коралловый стежок на своей дорожке; дорожек двадцать, как язычков.",
+            Smoke);
+      pragma Unreferenced (F);
+   end Draw_Number;
+
+   ------------------------------------------------------------------------
+
+   procedure Frame_Chrome (S : Natural; Caption : String) is
+   begin
+      Rect (0.0, 0.0, 1920.0, Bar_Y, Paper);
+      Rect (0.0, Bar_Y, Column_X, Band_Y, Paper);
+      Rect (0.0, Band_Y, 1920.0, 1080.0, Paper);
+      H_Line (0.0, 1920.0, Bar_Y, Graphite);
+      H_Line (0.0, 1920.0, Band_Y, Graphite);
+      V_Line (Column_X, Bar_Y, Band_Y, Graphite);
+      H_Line (0.0, Column_X, Split_Y, Graphite);
+      Draw (Title, Margin, 50.0, "Станок Лавлейс", Ink, Tracking => -0.2);
+      Draw (Meta, 420.0, 46.0, "ЧИСЛА БЕРНУЛЛИ   ×   ВЗЛЁТ МОСКВА — КАЗАНЬ", Smoke,
+            Tracking => 0.6);
+      declare
+         Text  : constant String := Caption & " " & Image (S) & " / 360";
+         Left  : constant Float := Right_X - Type_Faces.Width (Meta, Text, 0.6) - 46.0;
+      begin
+         Round_Box (Left, 22.0, Right_X, 54.0, 4.0, Card_C);
+         Round_Box (Left, 22.0, Right_X, 54.0, 4.0, Graphite, Thick => 1.0);
+         Disc (Left + 17.0, 38.0, 3.5, Coral);
+         Draw (Meta, Left + 30.0, 43.0, Text, Smoke, Tracking => 0.6);
+      end;
+   end Frame_Chrome;
+
+   procedure Draw_Weaving (S : Natural; F : Float) is
+   begin
+      Clear (Paper);
+      Draw_Loom (S, F);
+      Frame_Chrome (S, "УТОК");
+      Draw_Cards (S, F);
+      Draw_Program (S, F);
+      Draw_Number (S, F);
+   end Draw_Weaving;
+
+   --  Полотно целиком, клетка Size пикселей, с центром в (CXs, CYs).
+   procedure Draw_Cloth (CXs, CYs, Size, Alpha : Float) is
+      X0 : constant Float := CXs - Float (Threads) * Size / 2.0;
+      Y0 : constant Float := CYs - Float (Picks) * Size / 2.0;
+   begin
+      for R in 0 .. Picks - 1 loop
+         for I in 0 .. Threads - 1 loop
+            --  Первый уток — внизу полотна, как оно сходит со станка.
+            Draw_Cell (X0 + Float (I) * Size, Y0 + Float (Picks - 1 - R) * Size, Size, R, I, Alpha);
+         end loop;
+      end loop;
+   end Draw_Cloth;
+
+   procedure Caption_Card (X, Y, W : Float; Lines : String; Alpha : Float) is
+      Line_No : Natural := 0;
+      From    : Positive := Lines'First;
+   begin
+      Rect (X - 24.0, Y - 60.0, X - 24.0 + W, Y + 170.0, Paper, 0.94 * Alpha);
+      Rect (X - 24.0, Y - 60.0, X - 21.0, Y + 170.0, Coral, Alpha);
+      for I in Lines'Range loop
+         if Lines (I) = '|' or else I = Lines'Last then
+            Draw (Title, X, Y + Float (Line_No) * 40.0,
+                  Lines (From .. (if Lines (I) = '|' then I - 1 else I)), Ink, Alpha);
+            Line_No := Line_No + 1;
+            From := I + 1;
+         end if;
+      end loop;
+   end Caption_Card;
+
+   procedure Draw (Frame : Natural) is
+   begin
+      if Frame < Opening_Frames then
+         Draw_Weaving (0, 0.0);
+         Rect (0.0, 0.0, 1920.0, 1080.0, Paper,
+               0.86 * Clamp (Float (Opening_Frames - Frame) / 24.0));
+         declare
+            A : constant Float := Clamp (Float (Frame) / 20.0)
+              * Clamp (Float (Opening_Frames - Frame) / 15.0);
+         begin
+            Caption_Card (Column_X + 60.0, 460.0, 1000.0,
+                          "«Аналитическая машина ткёт алгебраические узоры,|"
+                          & "как жаккардовый станок ткёт цветы и листья».|"
+                          & "Ада Лавлейс, «Примечание A», 1843.|"
+                          & "Здесь она ткёт числами Бернулли взлёт Москва — Казань.", A);
+         end;
+      elsif Frame < Opening_Frames + Weaving_Frames then
+         declare
+            W : constant Natural := Frame - Opening_Frames;
+         begin
+            Draw_Weaving (W / Frames_Per_Pick,
+                          Float (W mod Frames_Per_Pick) / Float (Frames_Per_Pick));
+         end;
+      else
+         declare
+            T  : constant Float := Float (Frame - Opening_Frames - Weaving_Frames) / 30.0;
+            --  Наплыв: станок растворяется, проступает полотно целиком.
+            Fade : constant Float := Clamp (T / 1.8);
+            Size : constant Float := 2.0;
+            CYs  : constant Float := 448.0;
+            A    : constant Float := Clamp ((T - 2.5) / 0.8) * Clamp ((10.0 - T) / 0.6);
+         begin
+            Draw_Weaving (Picks - 1, Float (Frames_Per_Pick - 1) / Float (Frames_Per_Pick));
+            Rect (Column_X + 1.0, Bar_Y + 1.0, 1920.0, Band_Y, Paper, Fade);
+            Draw_Cloth (Cloth_X + Float (Threads) * Cell / 2.0, CYs, Size, Fade);
+            Rect (0.0, Bar_Y + 1.0, Column_X, Band_Y, Paper, Fade);
+            Rect (0.0, Band_Y + 1.0, 1920.0, 1080.0, Paper, Fade);
+            Caption_Card (Margin + 24.0, 300.0, 620.0,
+                          "Полотно соткано.|Рельеф под взлётом|Москва — Казань,|"
+                          & "по середине — партитура|чисел Бернулли.", A);
+            Draw (Meta, Margin, 862.0, "04 — ГОТОВОЕ ПОЛОТНО · 360 × 360 НИТЕЙ", Smoke,
+                  Tracking => 0.6);
+            Draw (Title, Margin, 950.0, "«Аналитическая машина ткёт алгебраические узоры».",
+                  Ink, A);
+            Draw (Body_Text, Margin, 1030.0, "Ада Лавлейс, «Примечание A», 1843", Smoke, A);
+         end;
+      end if;
+   end Draw;
+
+end Loom;
