@@ -220,6 +220,28 @@ package body Canvas is
       Rect (X1 - 1.0, Y0, X1, Y1, C, Alpha);
    end Hatch;
 
+   Saved : constant Plane_Access := new Plane;
+
+   procedure Save is
+   begin
+      Saved.all := Buf.all;
+   end Save;
+
+   procedure Blend_Saved (A : Float) is
+      K : constant Float := Clamp (A);
+   begin
+      for Y in Buf'Range (1) loop
+         for X in Buf'Range (2) loop
+            declare
+               P : Color renames Buf (Y, X);
+               Q : Color renames Saved (Y, X);
+            begin
+               P := (Q.R + (P.R - Q.R) * K, Q.G + (P.G - Q.G) * K, Q.B + (P.B - Q.B) * K);
+            end;
+         end loop;
+      end loop;
+   end Blend_Saved;
+
    --  Упорядоченный дизеринг 4 × 4: тёмные градиенты не расслаиваются
    --  на полосы ни в 8 битах, ни после сжатия H.264.
    Bayer : constant array (0 .. 3, 0 .. 3) of Float :=

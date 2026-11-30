@@ -8,9 +8,9 @@
 
 package Loom is
 
-   Opening_Frames : constant := 180;    --  6 секунд: слова Лавлейс
+   Opening_Frames : constant := 270;    --  9 секунд: слова Лавлейс
    Weaving_Frames : constant := 5400;   --  360 утков по полсекунды
-   Finale_Frames  : constant := 300;    --  10 секунд: полотно целиком
+   Finale_Frames  : constant := 390;    --  13 секунд: полотно целиком
    Total_Frames   : constant := Opening_Frames + Weaving_Frames + Finale_Frames;
 
    --  Ткань из данных; вызвать один раз после Map.Load.

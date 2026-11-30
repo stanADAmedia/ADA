@@ -54,6 +54,10 @@ package Canvas is
    --  Штриховка под 45° с контуром — модуль построения.
    procedure Hatch (X0, Y0, X1, Y1 : Float; C : Color; Alpha : Float := 1.0);
 
+   --  Наплыв: запомнить кадр, нарисовать следующий и смешать их.
+   procedure Save;
+   procedure Blend_Saved (A : Float);   --  A = 0 — сохранённый кадр, 1 — новый
+
    procedure Emit;
 
 end Canvas;
