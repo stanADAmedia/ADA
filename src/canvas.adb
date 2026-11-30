@@ -44,12 +44,34 @@ package body Canvas is
       end loop;
    end Clear;
 
+   Zoom_V : Float := 1.0;
+   Focus_XV : Float := Float (Width) / 2.0;
+   Focus_YV : Float := Float (Height) / 2.0;
+
+   procedure Set_View (Zoom, Focus_X, Focus_Y : Float) is
+   begin
+      Zoom_V := Zoom; Focus_XV := Focus_X; Focus_YV := Focus_Y;
+   end Set_View;
+
+   procedure Reset_View is
+   begin
+      Set_View (1.0, Float (Width) / 2.0, Float (Height) / 2.0);
+   end Reset_View;
+
+   function View_Zoom return Float is (Zoom_V);
+   function Identity return Boolean is
+     (Zoom_V = 1.0 and then Focus_XV = Float (Width) / 2.0 and then Focus_YV = Float (Height) / 2.0);
+   function VX (X : Float) return Float is
+     (if Identity then X else Float (Width) / 2.0 + (X - Focus_XV) * Zoom_V);
+   function VY (Y : Float) return Float is
+     (if Identity then Y else Float (Height) / 2.0 + (Y - Focus_YV) * Zoom_V);
+
    function Lo (V : Float) return Integer is
      (Integer'Max (0, Integer (Float'Floor (V))));
    function Hi (V : Float; Limit : Integer) return Integer is
      (Integer'Min (Limit - 1, Integer (Float'Ceiling (V)) - 1));
 
-   procedure Rect (X0, Y0, X1, Y1 : Float; C : Color; Alpha : Float := 1.0) is
+   procedure Raw_Rect (X0, Y0, X1, Y1 : Float; C : Color; Alpha : Float := 1.0) is
       CX, CY : Float;
    begin
       if X1 <= X0 or else Y1 <= Y0 or else Alpha <= 0.0 then
@@ -62,19 +84,10 @@ package body Canvas is
             Plot (X, Y, C, Alpha * CX * CY);
          end loop;
       end loop;
-   end Rect;
+   end Raw_Rect;
 
-   procedure H_Line (X0, X1, Y : Float; C : Color; Alpha : Float := 1.0) is
-   begin
-      Rect (X0, Y, X1, Y + 1.0, C, Alpha);
-   end H_Line;
 
-   procedure V_Line (X, Y0, Y1 : Float; C : Color; Alpha : Float := 1.0) is
-   begin
-      Rect (X, Y0, X + 1.0, Y1, C, Alpha);
-   end V_Line;
-
-   procedure Disc (CX, CY, R : Float; C : Color; Alpha : Float := 1.0) is
+   procedure Raw_Disc (CX, CY, R : Float; C : Color; Alpha : Float := 1.0) is
       D : Float;
    begin
       if Alpha <= 0.0 then
@@ -86,9 +99,9 @@ package body Canvas is
             Plot (X, Y, C, Alpha * Clamp (R - D + 0.5));
          end loop;
       end loop;
-   end Disc;
+   end Raw_Disc;
 
-   procedure Ring (CX, CY, R, Thick : Float; C : Color; Alpha : Float := 1.0) is
+   procedure Raw_Ring (CX, CY, R, Thick : Float; C : Color; Alpha : Float := 1.0) is
       D : Float;
    begin
       if Alpha <= 0.0 then
@@ -100,9 +113,9 @@ package body Canvas is
             Plot (X, Y, C, Alpha * Clamp (Thick / 2.0 + 0.5 - abs (D - R)));
          end loop;
       end loop;
-   end Ring;
+   end Raw_Ring;
 
-   procedure Round_Box (X0, Y0, X1, Y1, Radius : Float; C : Color;
+   procedure Raw_Round_Box (X0, Y0, X1, Y1, Radius : Float; C : Color;
                         Thick : Float := 0.0; Alpha : Float := 1.0) is
       MX : constant Float := (X0 + X1) / 2.0;
       MY : constant Float := (Y0 + Y1) / 2.0;
@@ -121,9 +134,9 @@ package body Canvas is
             Plot (X, Y, C, Alpha * Cov);
          end loop;
       end loop;
-   end Round_Box;
+   end Raw_Round_Box;
 
-   procedure Line (X0, Y0, X1, Y1 : Float; C : Color; Alpha : Float := 1.0;
+   procedure Raw_Line (X0, Y0, X1, Y1 : Float; C : Color; Alpha : Float := 1.0;
                    Clip_X0 : Float := 0.0; Clip_Y0 : Float := 0.0;
                    Clip_X1 : Float := Float (Width);
                    Clip_Y1 : Float := Float (Height)) is
@@ -163,9 +176,9 @@ package body Canvas is
             Put (PX + 1, PY, F);
          end if;
       end loop;
-   end Line;
+   end Raw_Line;
 
-   procedure Circle (CX, CY, R : Float; C : Color; Alpha : Float := 1.0;
+   procedure Raw_Circle (CX, CY, R : Float; C : Color; Alpha : Float := 1.0;
                      Clip_X0 : Float := 0.0; Clip_Y0 : Float := 0.0;
                      Clip_X1 : Float := Float (Width);
                      Clip_Y1 : Float := Float (Height)) is
@@ -181,9 +194,9 @@ package body Canvas is
             end if;
          end loop;
       end loop;
-   end Circle;
+   end Raw_Circle;
 
-   procedure Sector (CX, CY, R, From_Deg, To_Deg : Float; C : Color;
+   procedure Raw_Sector (CX, CY, R, From_Deg, To_Deg : Float; C : Color;
                      Alpha : Float := 1.0) is
       D, A, Span : Float;
    begin
@@ -203,9 +216,9 @@ package body Canvas is
             end if;
          end loop;
       end loop;
-   end Sector;
+   end Raw_Sector;
 
-   procedure Hatch (X0, Y0, X1, Y1 : Float; C : Color; Alpha : Float := 1.0) is
+   procedure Raw_Hatch (X0, Y0, X1, Y1 : Float; C : Color; Alpha : Float := 1.0) is
    begin
       for Y in Lo (Y0) .. Hi (Y1, Height) loop
          for X in Lo (X0) .. Hi (X1, Width) loop
@@ -214,10 +227,74 @@ package body Canvas is
             end if;
          end loop;
       end loop;
-      Rect (X0, Y0, X1, Y0 + 1.0, C, Alpha);
-      Rect (X0, Y1 - 1.0, X1, Y1, C, Alpha);
-      Rect (X0, Y0, X0 + 1.0, Y1, C, Alpha);
-      Rect (X1 - 1.0, Y0, X1, Y1, C, Alpha);
+      Raw_Rect (X0, Y0, X1, Y0 + 1.0, C, Alpha);
+      Raw_Rect (X0, Y1 - 1.0, X1, Y1, C, Alpha);
+      Raw_Rect (X0, Y0, X0 + 1.0, Y1, C, Alpha);
+      Raw_Rect (X1 - 1.0, Y0, X1, Y1, C, Alpha);
+   end Raw_Hatch;
+
+   ------------------------------------------------------------------------
+   --  Примитивы через камеру.
+
+   procedure Rect (X0, Y0, X1, Y1 : Float; C : Color; Alpha : Float := 1.0) is
+   begin
+      Raw_Rect (VX (X0), VY (Y0), VX (X1), VY (Y1), C, Alpha);
+   end Rect;
+
+   procedure H_Line (X0, X1, Y : Float; C : Color; Alpha : Float := 1.0) is
+   begin
+      Rect (X0, Y, X1, Y + 1.0, C, Alpha);
+   end H_Line;
+
+   procedure V_Line (X, Y0, Y1 : Float; C : Color; Alpha : Float := 1.0) is
+   begin
+      Rect (X, Y0, X + 1.0, Y1, C, Alpha);
+   end V_Line;
+
+   procedure Disc (CX, CY, R : Float; C : Color; Alpha : Float := 1.0) is
+   begin
+      Raw_Disc (VX (CX), VY (CY), R * Zoom_V, C, Alpha);
+   end Disc;
+
+   procedure Ring (CX, CY, R, Thick : Float; C : Color; Alpha : Float := 1.0) is
+   begin
+      Raw_Ring (VX (CX), VY (CY), R * Zoom_V, Thick * Zoom_V, C, Alpha);
+   end Ring;
+
+   procedure Round_Box (X0, Y0, X1, Y1, Radius : Float; C : Color;
+                        Thick : Float := 0.0; Alpha : Float := 1.0) is
+   begin
+      Raw_Round_Box (VX (X0), VY (Y0), VX (X1), VY (Y1), Radius * Zoom_V, C,
+                     Thick * Zoom_V, Alpha);
+   end Round_Box;
+
+   procedure Line (X0, Y0, X1, Y1 : Float; C : Color; Alpha : Float := 1.0;
+                   Clip_X0 : Float := 0.0; Clip_Y0 : Float := 0.0;
+                   Clip_X1 : Float := Float (Width);
+                   Clip_Y1 : Float := Float (Height)) is
+   begin
+      Raw_Line (VX (X0), VY (Y0), VX (X1), VY (Y1), C, Alpha,
+                VX (Clip_X0), VY (Clip_Y0), VX (Clip_X1), VY (Clip_Y1));
+   end Line;
+
+   procedure Circle (CX, CY, R : Float; C : Color; Alpha : Float := 1.0;
+                     Clip_X0 : Float := 0.0; Clip_Y0 : Float := 0.0;
+                     Clip_X1 : Float := Float (Width);
+                     Clip_Y1 : Float := Float (Height)) is
+   begin
+      Raw_Circle (VX (CX), VY (CY), R * Zoom_V, C, Alpha,
+                  VX (Clip_X0), VY (Clip_Y0), VX (Clip_X1), VY (Clip_Y1));
+   end Circle;
+
+   procedure Sector (CX, CY, R, From_Deg, To_Deg : Float; C : Color;
+                     Alpha : Float := 1.0) is
+   begin
+      Raw_Sector (VX (CX), VY (CY), R * Zoom_V, From_Deg, To_Deg, C, Alpha);
+   end Sector;
+
+   procedure Hatch (X0, Y0, X1, Y1 : Float; C : Color; Alpha : Float := 1.0) is
+   begin
+      Raw_Hatch (VX (X0), VY (Y0), VX (X1), VY (Y1), C, Alpha);
    end Hatch;
 
    Saved : constant Plane_Access := new Plane;

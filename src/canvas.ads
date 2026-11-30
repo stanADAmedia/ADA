@@ -19,6 +19,15 @@ package Canvas is
 
    procedure Clear (C : Color);
 
+   --  Камера: точка листа (Focus_X, Focus_Y) встаёт в центр кадра
+   --  с увеличением Zoom. Действует на все примитивы и текст; Plot и Clear —
+   --  всегда в пикселях кадра. По умолчанию — без увеличения.
+   procedure Set_View (Zoom, Focus_X, Focus_Y : Float);
+   procedure Reset_View;
+   function View_Zoom return Float;
+   function VX (X : Float) return Float;
+   function VY (Y : Float) return Float;
+
    --  Смешать один пиксель с цветом C с непрозрачностью A.
    procedure Plot (X, Y : Integer; C : Color; A : Float);
 

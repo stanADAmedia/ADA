@@ -783,6 +783,84 @@ package body Loom is
       end loop;
    end Caption_Card;
 
+   --  Первая минута: камера по очереди показывает части станка крупным планом,
+   --  под каждым — что и как здесь вычисляется.
+
+   Explain_Shots : constant := 7;
+
+   function Explain_Line (K, L : Positive) return String is
+   begin
+      case K * 10 + L is
+         when 11 => return "Перфокарта утка: 360 пробивок — 360 нитей основы.";
+         when 12 => return "Пробито — нить поднимается над утком.";
+         when 13 => return "Карту пробивает программа на Аде.";
+         when 21 => return "Ремизки поднимают нити по карте.";
+         when 22 => return "Коралловый челнок за полсекунды прокладывает уток —";
+         when 23 => return "один шаг взлёта Москва — Казань.";
+         when 31 => return "Ткань — карта под самолётом, до 3 км по обе стороны.";
+         when 32 => return "Чем выше рельеф, тем плотнее переплетение:";
+         when 33 => return "атлас, саржа 1/3, 2/2, 3/1.";
+         when 34 => return "Горизонтали через 10 м — нитями основы.";
+         when 41 => return "Переплетение выбирает функция Lift:";
+         when 42 => return "высота рельефа даёт плотность V,";
+         when 43 => return "по V — атлас или саржа.";
+         when 44 => return "S — номер утка, I — номер нити.";
+         when 51 => return "Число Бернулли ткётся по цифрам.";
+         when 52 => return "Цифра D сдвигает раппорт переплетения —";
+         when 53 => return "узор ткани меняется вместе с числом.";
+         when 61 => return "Посередине — партитура: двадцать дорожек,";
+         when 62 => return "как двадцать язычков в шкатулке.";
+         when 63 => return "Цифры — коралловые стежки, аккорды — кольца,";
+         when 64 => return "сильные доли полёта — плотные ряды.";
+         when 71 => return "Крыло самолёта — гребёнка:";
+         when 72 => return "язычок вспыхивает, когда ткётся его стежок.";
+         when 73 => return "Коралловая нить по оси — трек.";
+         when others => return "";
+      end case;
+   end Explain_Line;
+
+   type Shot_View is record
+      Z, X, Y : Float;
+   end record;
+   Home : constant Shot_View := (1.0, 960.0, 540.0);
+
+   function Target (K : Positive) return Shot_View is
+     (case K is
+         when 1 => (2.4, 338.0, 232.0),     --  перфокарта
+         when 2 => (2.0, 1310.0, 270.0),    --  ремизки и челнок
+         when 3 => (3.4, 980.0, 405.0),     --  ткань крупно
+         when 4 => (1.9, 360.0, 600.0),     --  программа
+         when 5 => (1.7, 560.0, 930.0),     --  число
+         when 6 => (3.0, 1310.0, 470.0),    --  лента партитуры
+         when others => (2.6, 1310.0, 330.0));  --  крыло-гребёнка
+
+
+   --  Планы сменяются наплывом, а не проездом камеры: движение по мелкой
+   --  фактуре ткани рябит. Внутри плана — едва заметный наезд.
+   procedure Explain (W, Length : Natural; View, Previous : out Shot_View;
+                      Blend : out Float; K : out Positive; Alpha : out Float) is
+      Shot  : constant Natural := Length / Explain_Shots;
+      Local : Natural;
+      function Drift (N : Positive; At_Frame : Natural) return Shot_View is
+        (Target (N).Z * (1.0 + 0.03 * Float (At_Frame) / Float (Shot)), Target (N).X, Target (N).Y);
+   begin
+      K := Positive'Min (Explain_Shots, W / Shot + 1);
+      Local := W - (K - 1) * Shot;
+      View := Drift (K, Local);
+      Previous := View;
+      Blend := 1.0;
+      if Local < 30 then
+         Previous := (if K = 1 then Home else Drift (K - 1, Shot - 1));
+         Blend := Float (Local) / 30.0;
+      elsif K = Explain_Shots and then Local >= Shot - 30 then
+         Previous := View;
+         View := Home;
+         Blend := Float (Local - (Shot - 30)) / 30.0;
+      end if;
+      Alpha := Clamp ((Float (Local) - 30.0) / 15.0)
+        * Clamp ((Float (Shot) - 40.0 - Float (Local)) / 15.0);
+   end Explain;
+
    procedure Draw (Frame : Natural) is
    begin
       if Frame < Opening_Frames then
@@ -804,11 +882,38 @@ package body Loom is
             W : constant Natural := Frame - Opening_Frames;
             S : constant Natural := W / Frames_Per_Pick;
             F : constant Float := Float (W mod Frames_Per_Pick) / Float (Frames_Per_Pick);
-            Switch : constant := 1800;              --  через минуту — на весь экран
+            Switch : constant := 2100;              --  после пояснений — на весь экран
             Dissolve : constant := 45;
          begin
             if W < Switch then
-               Draw_Weaving (S, F);
+               declare
+                  V, P : Shot_View;
+                  B    : Float;
+                  K    : Positive;
+                  A    : Float;
+               begin
+                  Explain (W, Switch, V, P, B, K, A);
+                  if B < 1.0 then
+                     Set_View (P.Z, P.X, P.Y);
+                     Draw_Weaving (S, F);
+                     Save;
+                  end if;
+                  Set_View (V.Z, V.X, V.Y);
+                  Draw_Weaving (S, F);
+                  Reset_View;
+                  if B < 1.0 then
+                     Blend_Saved (B);
+                  end if;
+                  if A > 0.0 then
+                     Caption_Card (84.0, 870.0, 1180.0,
+                                   Explain_Line (K, 1) & "|" & Explain_Line (K, 2)
+                                   & (if Explain_Line (K, 3)'Length > 0 then "|" & Explain_Line (K, 3) else "")
+                                   & (if Explain_Line (K, 4)'Length > 0 then "|" & Explain_Line (K, 4) else ""),
+                                   A);
+                     Draw (Meta, 84.0, 836.0, "КАК ЭТО ВЫЧИСЛЯЕТСЯ · " & Image (K) & " / 7", Smoke, A,
+                           Tracking => 0.6);
+                  end if;
+               end;
             elsif W < Switch + Dissolve then
                Draw_Weaving (S, F);
                Save;

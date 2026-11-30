@@ -158,11 +158,41 @@ package body Type_Faces is
       if Alpha <= 0.0 or else G.W = 0 then
          return;
       end if;
+      if abs (Canvas.View_Zoom - 1.0) > 1.0e-4 then
+         --  Под камерой: глиф масштабируется с билинейной выборкой покрытия.
+         declare
+            Z   : constant Float := Canvas.View_Zoom;
+            SX0 : constant Float := Canvas.VX (X + Float (G.DX));
+            SY0 : constant Float := Canvas.VY (Float'Rounding (Baseline) + Float (G.DY));
+            U, V, FU, FV, A : Float;
+            IU, IV : Integer;
+            function Cov (I, J : Integer) return Float is
+              (if I in 0 .. G.W - 1 and then J in 0 .. G.H - 1
+               then Float (G.Bits (J * G.W + I)) / 255.0 else 0.0);
+         begin
+            for PY in Integer (Float'Floor (SY0)) - 1 .. Integer (Float'Ceiling (SY0 + Float (G.H) * Z)) loop
+               V  := (Float (PY) + 0.5 - SY0) / Z - 0.5;
+               IV := Integer (Float'Floor (V));
+               FV := V - Float (IV);
+               for PX in Integer (Float'Floor (SX0)) - 1 .. Integer (Float'Ceiling (SX0 + Float (G.W) * Z)) loop
+                  U  := (Float (PX) + 0.5 - SX0) / Z - 0.5;
+                  IU := Integer (Float'Floor (U));
+                  FU := U - Float (IU);
+                  A := (Cov (IU, IV) * (1.0 - FU) + Cov (IU + 1, IV) * FU) * (1.0 - FV)
+                     + (Cov (IU, IV + 1) * (1.0 - FU) + Cov (IU + 1, IV + 1) * FU) * FV;
+                  if A > 0.0 then
+                     Canvas.Plot (PX, PY, C, Alpha * A);
+                  end if;
+               end loop;
+            end loop;
+         end;
+         return;
+      end if;
       declare
-         GX   : constant Float   := X + Float (G.DX);
+         GX   : constant Float   := Canvas.VX (X) + Float (G.DX);
          FX   : constant Integer := Integer (Float'Floor (GX));
          Frac : constant Float   := GX - Float (FX);
-         Y0   : constant Integer := Integer (Float'Rounding (Baseline)) + G.DY;
+         Y0   : constant Integer := Integer (Float'Rounding (Canvas.VY (Baseline))) + G.DY;
          A    : Float;
       begin
          for J in 0 .. G.H - 1 loop
