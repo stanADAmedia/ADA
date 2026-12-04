@@ -944,6 +944,12 @@ package body Loom is
                   Ink, A);
             Draw (Title, Margin, 990.0, "алгебраические узоры».", Ink, A);
             Draw (Body_Text, Margin, 1040.0, "Ада Лавлейс, «Примечание A», 1843", Smoke, A);
+            --  Последняя секунда перетекает в первый кадр: цикл без скачка.
+            if T > Final - 1.0 then
+               Save;
+               Draw (0);
+               Blend_Saved (Clamp (T - (Final - 1.0)));
+            end if;
          end;
       end if;
    end Draw;
