@@ -55,7 +55,9 @@ package body Loom is
    procedure Use_Layout (Full : Boolean) is
    begin
       if Full then
-         Cell := 4.0;   Cloth_X := (1920.0 - 360.0 * 4.0) / 2.0;
+         --  5 пикселей на нить: при растяжении на экран с шагом 1,86 мм
+         --  (×1,61) это 8,06 точки — нити выходят одинаковой ширины.
+         Cell := 5.0;   Cloth_X := (1920.0 - 360.0 * 5.0) / 2.0;
          Beam_Y := 124.0; Heddle_Y := 236.0; Fell_Y := 380.0; Cloth_Bottom := 1080.0;
       else
          Cell := 3.0;   Cloth_X := 700.0 + (1220.0 - 360.0 * 3.0) / 2.0;
@@ -416,6 +418,9 @@ package body Loom is
       Forward   : constant Boolean := S mod 2 = 0;
       Done_To   : constant Float := (if Forward then Shuttle_F else 1.0 - Shuttle_F);
       Beat      : constant Float := Clamp ((F - 0.82) / 0.18);
+      --  Нить основы — не тоньше полутора пикселей: однопиксельная линия
+      --  при дробном растяжении на экране выходит неровной.
+      Thread_W  : constant Float := Float'Max (1.5, Cell * 0.4);
       Y, X      : Float;
    begin
       --  Навой и нити основы до опушки.
@@ -431,8 +436,8 @@ package body Loom is
                                       when Plain_Warp  => Warp_C);
             Lift_Px : constant Float := (if Up then -6.0 else 6.0) * (1.0 - Beat);
          begin
-            Rect (X, Beam_Y, X + 1.0, Heddle_Y + Lift_Px, C, 0.45);
-            Rect (X, Heddle_Y + Lift_Px, X + 1.0, Fell_Y, C, (if Up then 0.85 else 0.35));
+            Rect (X, Beam_Y, X + Thread_W, Heddle_Y + Lift_Px, C, 0.45);
+            Rect (X, Heddle_Y + Lift_Px, X + Thread_W, Fell_Y, C, (if Up then 0.85 else 0.35));
             Rect (X - 0.5, Heddle_Y + Lift_Px - 1.5, X + 1.5, Heddle_Y + Lift_Px + 1.5,
                   (if Up then Ink else Graphite));
          end;
@@ -882,17 +887,20 @@ package body Loom is
             W : constant Natural := Frame - Opening_Frames;
             S : constant Natural := W / Frames_Per_Pick;
             F : constant Float := Float (W mod Frames_Per_Pick) / Float (Frames_Per_Pick);
-            Switch : constant := 2100;              --  после пояснений — на весь экран
+            Explained : constant := 2100;           --  семь крупных планов
+            Switch : constant := Explained + 300;   --  10 с весь интерфейс, потом на весь экран
             Dissolve : constant := 45;
          begin
-            if W < Switch then
+            if W >= Explained and then W < Switch then
+               Draw_Weaving (S, F);                 --  весь интерфейс целиком
+            elsif W < Switch then
                declare
                   V, P : Shot_View;
                   B    : Float;
                   K    : Positive;
                   A    : Float;
                begin
-                  Explain (W, Switch, V, P, B, K, A);
+                  Explain (W, Explained, V, P, B, K, A);
                   if B < 1.0 then
                      Set_View (P.Z, P.X, P.Y);
                      Draw_Weaving (S, F);
