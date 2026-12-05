@@ -887,11 +887,12 @@ package body Loom is
             W : constant Natural := Frame - Opening_Frames;
             S : constant Natural := W / Frames_Per_Pick;
             F : constant Float := Float (W mod Frames_Per_Pick) / Float (Frames_Per_Pick);
-            Explained : constant := 2100;           --  семь крупных планов
+            Overview  : constant := 105;            --  3,5 с общий план после цитаты
+            Explained : constant := Overview + 2100; --  затем семь крупных планов
             Switch : constant := Explained + 300;   --  10 с весь интерфейс, потом на весь экран
             Dissolve : constant := 45;
          begin
-            if W >= Explained and then W < Switch then
+            if W < Overview or else (W >= Explained and then W < Switch) then
                Draw_Weaving (S, F);                 --  весь интерфейс целиком
             elsif W < Switch then
                declare
@@ -900,7 +901,7 @@ package body Loom is
                   K    : Positive;
                   A    : Float;
                begin
-                  Explain (W, Explained, V, P, B, K, A);
+                  Explain (W - Overview, Explained - Overview, V, P, B, K, A);
                   if B < 1.0 then
                      Set_View (P.Z, P.X, P.Y);
                      Draw_Weaving (S, F);
