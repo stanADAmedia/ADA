@@ -525,7 +525,7 @@ package body Loom is
    procedure Draw_Cards (S : Natural; F : Float) is
       Gap : constant Float := 196.0;
    begin
-      Draw (Meta, Margin, 112.0, "01 — ПЕРФОКАРТА УТКА " & Image (S) & " ИЗ 360", Smoke,
+      Draw (Meta, Margin, 112.0, "01 — ПЕРФОКАРТА УТОЧНЫЙ РЯД " & Image (S) & " ИЗ 360", Smoke,
             Tracking => 0.6);
       declare
          Slide : constant Float := Clamp ((F - 0.82) / 0.18);
@@ -537,7 +537,7 @@ package body Loom is
          end if;
       end;
       Rect (0.0, Bar_Y + 1.0, Column_X, 128.0, Paper);
-      Draw (Meta, Margin, 112.0, "01 — ПЕРФОКАРТА УТКА " & Image (S) & " ИЗ 360", Smoke,
+      Draw (Meta, Margin, 112.0, "01 — ПЕРФОКАРТА УТОЧНЫЙ РЯД " & Image (S) & " ИЗ 360", Smoke,
             Tracking => 0.6);
       Rect (0.0, Split_Y - 40.0, Column_X, Band_Y, Paper);
       H_Line (0.0, Column_X, Split_Y, Graphite);
@@ -666,7 +666,7 @@ package body Loom is
       V_Line (Column_X, Bar_Y, Band_Y, Graphite);
       H_Line (0.0, Column_X, Split_Y, Graphite);
       Draw (Title, Margin, 50.0, "Станок Ады Лавлейс", Ink, Tracking => -0.2);
-      Draw (Meta, 420.0, 46.0, "ЧИСЛА БЕРНУЛЛИ   ×   ВЗЛЁТ МОСКВА — КАЗАНЬ", Smoke,
+      Draw (Meta, 420.0, 46.0, "ЧИСЛА БЕРНУЛЛИ   ×   ВЗЛЁТ РЕЙСА МОСКВА — КАЗАНЬ", Smoke,
             Tracking => 0.6);
       declare
          Text  : constant String := Caption & " " & Image (S) & " / 360";
@@ -745,7 +745,7 @@ package body Loom is
       Rect (0.0, 0.0, 1920.0, Bar_Y, Paper);
       H_Line (0.0, 1920.0, Bar_Y, Graphite);
       Draw (Title, Margin, 50.0, "Станок Ады Лавлейс", Ink, Tracking => -0.2);
-      Draw (Meta, 420.0, 46.0, "ЧИСЛА БЕРНУЛЛИ   ×   ВЗЛЁТ МОСКВА — КАЗАНЬ", Smoke,
+      Draw (Meta, 420.0, 46.0, "ЧИСЛА БЕРНУЛЛИ   ×   ВЗЛЁТ РЕЙСА МОСКВА — КАЗАНЬ", Smoke,
             Tracking => 0.6);
       declare
          Text : constant String := "УТОК " & Image (S) & " / 360";
@@ -801,7 +801,7 @@ package body Loom is
          when 13 => return "Карту пробивает программа на языке Ада.";
          when 21 => return "Ремизки поднимают нити по карте.";
          when 22 => return "Коралловый челнок за полсекунды прокладывает уток —";
-         when 23 => return "один шаг взлёта Москва — Казань.";
+         when 23 => return "один шаг взлёта рейса Москва — Казань.";
          when 31 => return "Ткань — карта под самолётом, до 3 км по обе стороны.";
          when 32 => return "Чем выше рельеф, тем плотнее переплетение:";
          when 33 => return "атлас, саржа 1/3, 2/2, 3/1.";
@@ -880,7 +880,7 @@ package body Loom is
                           "«Аналитическая машина ткёт алгебраические узоры,|"
                           & "как жаккардовый станок ткёт цветы и листья».|"
                           & "Ада Лавлейс, «Примечание A», 1843.|"
-                          & "Здесь она ткёт числами Бернулли взлёт Москва — Казань.", A);
+                          & "Здесь она ткёт числами Бернулли взлёт рейса Москва — Казань.", A);
          end;
       elsif Frame < Opening_Frames + Weaving_Frames then
          declare
