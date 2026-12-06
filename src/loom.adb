@@ -358,7 +358,7 @@ package body Loom is
       else Clamp (Age / 0.06) * Exp (-Age / Tau));
 
    --  Самолёт, как в шкатулке: крыло лежит на опушке поперёк ленты партитуры
-   --  и служит гребёнкой — язычок вспыхивает, когда ткётся его стежок.
+   --  и служит гребёнкой — язычок вспыхивает, когда на станке ткут его стежок.
    --  Ткань — развёрнутая карта маршрута, поэтому самолёт летит к навою
    --  и кренится в разворотах.
    procedure Draw_Plane (S : Natural; F : Float) is
@@ -485,10 +485,10 @@ package body Loom is
       end if;
       if Cloth_Bottom < 1000.0 then
          Rect (Cloth_X - 24.0, Cloth_Bottom - 30.0,
-               Cloth_X + Type_Faces.Width (Meta, "ТКАНЬ: РЕЛЬЕФ ПОД ВЗЛЁТОМ, ПО СЕРЕДИНЕ — ПАРТИТУРА", 0.6),
+               Cloth_X + Type_Faces.Width (Meta, "ТКАНЬ: РЕЛЬЕФ ПОД ТРАЕКТОРИЕЙ ВЗЛЁТА, ПО СЕРЕДИНЕ — ПАРТИТУРА", 0.6),
                Cloth_Bottom - 6.0, Paper, 0.92);
          Draw (Meta, Cloth_X - 20.0, Cloth_Bottom - 13.0,
-               "ТКАНЬ: РЕЛЬЕФ ПОД ВЗЛЁТОМ, ПО СЕРЕДИНЕ — ПАРТИТУРА", Smoke, Tracking => 0.6);
+               "ТКАНЬ: РЕЛЬЕФ ПОД ТРАЕКТОРИЕЙ ВЗЛЁТА, ПО СЕРЕДИНЕ — ПАРТИТУРА", Smoke, Tracking => 0.6);
       end if;
       Draw_Plane (S, F);
    end Draw_Loom;
@@ -599,7 +599,7 @@ package body Loom is
    end Draw_Program;
 
    ------------------------------------------------------------------------
-   --  Поле 04: число, которое ткётся сейчас.
+   --  Поле 04: число, которое сейчас на станке ткут.
 
    procedure Draw_Number (S : Natural; F : Float) is
       Nt   : constant Note := Note_At (S);
@@ -607,7 +607,7 @@ package body Loom is
       Pen  : Float := Margin;
       Adv  : Float;
    begin
-      Draw (Meta, Margin, 862.0, "04 — СЕЙЧАС ТКЁТСЯ", Smoke, Tracking => 0.6);
+      Draw (Meta, Margin, 862.0, "04 — СЕЙЧАС НА СТАНКЕ ТКУТ", Smoke, Tracking => 0.6);
       if Nt.Kind = Coda then
          Draw (Title, Margin, 950.0, "Последние утки — без стежков: валик отыграл.", Smoke);
          return;
@@ -665,7 +665,7 @@ package body Loom is
       H_Line (0.0, 1920.0, Band_Y, Graphite);
       V_Line (Column_X, Bar_Y, Band_Y, Graphite);
       H_Line (0.0, Column_X, Split_Y, Graphite);
-      Draw (Title, Margin, 50.0, "Станок Лавлейс", Ink, Tracking => -0.2);
+      Draw (Title, Margin, 50.0, "Станок Ады Лавлейс", Ink, Tracking => -0.2);
       Draw (Meta, 420.0, 46.0, "ЧИСЛА БЕРНУЛЛИ   ×   ВЗЛЁТ МОСКВА — КАЗАНЬ", Smoke,
             Tracking => 0.6);
       declare
@@ -690,7 +690,7 @@ package body Loom is
       Draw_Number (S, F);
    end Draw_Weaving;
 
-   --  Плашка с числом на весь экран: цифра, которая ткётся, — коралл.
+   --  Плашка с числом на весь экран: цифра, которую сейчас ткут, — коралл.
    procedure Draw_Number_Chip (S : Natural) is
       Nt  : constant Note := Note_At (S);
       Pen : Float := Margin + 18.0;
@@ -699,7 +699,7 @@ package body Loom is
    begin
       Round_Box (Margin - 6.0, 986.0, 1180.0, 1062.0, 6.0, Paper, Alpha => 0.94);
       Round_Box (Margin - 6.0, 986.0, 1180.0, 1062.0, 6.0, Graphite, Thick => 1.0);
-      Draw (Meta, Margin + 18.0, 1006.0, "СЕЙЧАС ТКЁТСЯ", Smoke, Tracking => 0.6);
+      Draw (Meta, Margin + 18.0, 1006.0, "СЕЙЧАС НА СТАНКЕ ТКУТ", Smoke, Tracking => 0.6);
       if Nt.Kind = Coda then
          Draw (Title, Pen, Base, "Последние утки — без стежков.", Smoke);
          return;
@@ -744,7 +744,7 @@ package body Loom is
       Draw_Loom (S, F);
       Rect (0.0, 0.0, 1920.0, Bar_Y, Paper);
       H_Line (0.0, 1920.0, Bar_Y, Graphite);
-      Draw (Title, Margin, 50.0, "Станок Лавлейс", Ink, Tracking => -0.2);
+      Draw (Title, Margin, 50.0, "Станок Ады Лавлейс", Ink, Tracking => -0.2);
       Draw (Meta, 420.0, 46.0, "ЧИСЛА БЕРНУЛЛИ   ×   ВЗЛЁТ МОСКВА — КАЗАНЬ", Smoke,
             Tracking => 0.6);
       declare
@@ -796,9 +796,9 @@ package body Loom is
    function Explain_Line (K, L : Positive) return String is
    begin
       case K * 10 + L is
-         when 11 => return "Перфокарта утка: 360 пробивок — 360 нитей основы.";
+         when 11 => return "Перфокарта: 360 пробивок — 360 нитей основы.";
          when 12 => return "Пробито — нить поднимается над утком.";
-         when 13 => return "Карту пробивает программа на Аде.";
+         when 13 => return "Карту пробивает программа на языке Ада.";
          when 21 => return "Ремизки поднимают нити по карте.";
          when 22 => return "Коралловый челнок за полсекунды прокладывает уток —";
          when 23 => return "один шаг взлёта Москва — Казань.";
@@ -810,7 +810,7 @@ package body Loom is
          when 42 => return "высота рельефа даёт плотность V,";
          when 43 => return "по V — атлас или саржа.";
          when 44 => return "S — номер утка, I — номер нити.";
-         when 51 => return "Число Бернулли ткётся по цифрам.";
+         when 51 => return "Число Бернулли на станке ткут по цифрам.";
          when 52 => return "Цифра D сдвигает раппорт переплетения —";
          when 53 => return "узор ткани меняется вместе с числом.";
          when 61 => return "Посередине — партитура: двадцать дорожек,";
@@ -818,7 +818,7 @@ package body Loom is
          when 63 => return "Цифры — коралловые стежки, аккорды — кольца,";
          when 64 => return "сильные доли полёта — плотные ряды.";
          when 71 => return "Крыло самолёта — гребёнка:";
-         when 72 => return "язычок вспыхивает, когда ткётся его стежок.";
+         when 72 => return "язычок вспыхивает, когда на станке ткут его стежок.";
          when 73 => return "Коралловая нить по оси — трек.";
          when others => return "";
       end case;
@@ -944,7 +944,7 @@ package body Loom is
             Rect (0.0, Bar_Y + 1.0, 1920.0, 1080.0, Paper, Fade);
             Draw_Cloth (1400.0, 580.0, 2.5, Fade);
             Caption_Card (Margin + 24.0, 330.0, 820.0,
-                          "Полотно соткано.|Рельеф под взлётом Москва — Казань,|"
+                          "Полотно соткано.|Рельеф под траекторией взлёта|рейса Москва — Казань,|"
                           & "по середине — партитура чисел Бернулли,|"
                           & "по оси — коралловая нить трека.", A);
             Draw (Meta, Margin, 760.0, "ГОТОВОЕ ПОЛОТНО · 360 × 360 НИТЕЙ", Smoke, A,
