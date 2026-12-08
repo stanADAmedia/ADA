@@ -963,4 +963,49 @@ package body Loom is
       end if;
    end Draw;
 
+   ------------------------------------------------------------------------
+   --  Кадры для публикаций.
+
+   procedure Draw_Still (S : Natural; F, Zoom, X, Y : Float; Full : Boolean) is
+   begin
+      Set_View (Zoom, X, Y);
+      if Full then
+         Draw_Weaving_Full (S, F);
+      else
+         Draw_Weaving (S, F);
+      end if;
+      Reset_View;
+   end Draw_Still;
+
+   procedure Draw_Finished_Cloth is
+   begin
+      Clear (Paper);
+      Draw_Cloth (960.0, 540.0, 2.9, 1.0);
+   end Draw_Finished_Cloth;
+
+   procedure Draw_Cover is
+   begin
+      Clear (Paper);
+      --  Справа — вытканное полотно, на нём самолёт-гребёнка, как на станке.
+      Draw_Cloth (1390.0, 540.0, 2.75, 1.0);
+      V_Line (900.0, 60.0, 1020.0, Graphite);
+      Draw (Meta, 80.0, 120.0, "ЖАККАРДОВЫЙ СТАНОК НА ЯЗЫКЕ АДА", Smoke, Tracking => 0.8);
+      --  Название крупнее кегля атласа: через камеру холста, буквы остаются чёткими.
+      declare
+         Z : constant Float := 1.45;
+      begin
+         Set_View (Z, 80.0 + (960.0 - 80.0) / Z, 180.0 + (540.0 - 180.0) / Z);
+         Draw (Display, 80.0, 250.0, "Станок", Ink, Tracking => -1.0);
+         Draw (Display, 80.0, 338.0, "Ады Лавлейс", Ink, Tracking => -1.0);
+         Reset_View;
+      end;
+      Rect (80.0, 470.0, 220.0, 475.0, Coral);
+      Draw (Title, 80.0, 548.0, "Числа Бернулли ×", Ink);
+      Draw (Title, 80.0, 592.0, "взлёт рейса Москва — Казань", Ink);
+      Draw (Body_Text, 80.0, 840.0, "«Аналитическая машина ткёт алгебраические узоры,", Smoke);
+      Draw (Body_Text, 80.0, 874.0, "как жаккардовый станок ткёт цветы и листья».", Smoke);
+      Draw (Meta, 80.0, 916.0, "АДА ЛАВЛЕЙС, «ПРИМЕЧАНИЕ A», 1843", Smoke, Tracking => 0.8);
+      Draw (Meta, 80.0, 1010.0, "ВИДЕО · 1920 × 1080 · 3:22 · 2026", Iron, Tracking => 0.8);
+   end Draw_Cover;
+
 end Loom;

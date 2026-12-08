@@ -18,4 +18,10 @@ package Loom is
 
    procedure Draw (Frame : Natural);
 
+   --  Кадры для публикаций: без подписей-пояснений.
+   --  Уток S, доля F; камера Zoom с центром (X, Y); Full — станок на весь экран.
+   procedure Draw_Still (S : Natural; F, Zoom, X, Y : Float; Full : Boolean);
+   procedure Draw_Finished_Cloth;     --  готовое полотно крупно
+   procedure Draw_Cover;              --  обложка проекта
+
 end Loom;

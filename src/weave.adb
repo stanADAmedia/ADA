@@ -17,6 +17,23 @@ begin
    Type_Faces.Load ("assets/glyphs.atlas");
    Map.Load ("assets/map.bin");
    Loom.Prepare ("assets/elev.bin");
+   --  weave shot S F ZOOM X Y FULL — один чистый кадр для публикаций;
+   --  weave cloth — готовое полотно; weave cover — обложка.
+   if Argument_Count >= 1 and then Argument (1) = "shot" then
+      Loom.Draw_Still (Natural'Value (Argument (2)), Float'Value (Argument (3)),
+                       Float'Value (Argument (4)), Float'Value (Argument (5)),
+                       Float'Value (Argument (6)), Argument (7) = "1");
+      Canvas.Emit;
+      return;
+   elsif Argument_Count >= 1 and then Argument (1) = "cloth" then
+      Loom.Draw_Finished_Cloth;
+      Canvas.Emit;
+      return;
+   elsif Argument_Count >= 1 and then Argument (1) = "cover" then
+      Loom.Draw_Cover;
+      Canvas.Emit;
+      return;
+   end if;
    if Argument_Count >= 1 then
       First := Natural'Value (Argument (1));
    end if;

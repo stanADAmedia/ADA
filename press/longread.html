@@ -1,0 +1,94 @@
+<title>Станок Ады Лавлейс</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion, hushed: an art piece explained to museum visitors
+   IDEA the woven sheet itself: paper ground, ink text, one coral thread
+   PICTURE the project cover full-width, then the five stills, each large with its caption
+   COLOUR warm paper ground, ink, coral accent as in the video
+   TYPE Inter for text and titles, IBM Plex Mono for code
+   LAYOUT cover band on top, one reading column with full-width figures; on phone the same, stacked */
+:root{color-scheme:light dark;--bg:light-dark(#ece8e2,#171614);--ink:light-dark(#1c1b19,#ece8e2);--soft:light-dark(#5f5a53,#b4ada3);--rule:light-dark(#cfc9c0,#3a3733);--coral:#f0503b;--card:light-dark(#e3ddd3,#22201d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:17px/1.6 Inter,system-ui,sans-serif;overflow-x:clip;margin:0}
+.band{padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.cover{padding-top:clamp(16px,3vw,40px)}
+.cover img{display:block;width:100%;max-width:1240px;margin:0 auto;border:1px solid var(--rule)}
+article{max-width:760px;margin:0 auto;padding-block:clamp(28px,5vw,64px) 72px}
+h1{font-size:clamp(36px,6vw,56px);line-height:1.05;letter-spacing:-.02em;font-weight:500;margin:0 0 14px}
+.lead{font-size:clamp(18px,2.2vw,21px);color:var(--soft);margin:0 0 8px}
+.facts{display:flex;flex-wrap:wrap;gap:6px 18px;color:var(--soft);font-size:15px;margin:0 0 40px;padding:0;list-style:none}
+.facts li{white-space:nowrap}
+h2{font-size:clamp(24px,3vw,30px);line-height:1.15;letter-spacing:-.01em;font-weight:500;margin:52px 0 14px}
+h2::before{content:"";display:block;width:56px;height:3px;background:var(--coral);margin-bottom:18px}
+p{margin:0 0 16px}
+blockquote{margin:24px 0;padding:4px 0 4px 22px;border-left:3px solid var(--coral);font-size:clamp(20px,2.6vw,24px);line-height:1.35}
+blockquote cite{display:block;font-style:normal;font-size:15px;color:var(--soft);margin-top:8px}
+code{font:15px "IBM Plex Mono",ui-monospace,monospace;background:var(--card);padding:1px 6px;border-radius:4px}
+figure{margin:34px 0 36px}
+figure.wide{margin-left:calc(50% - min(50vw,620px) + max(5vw,16px));margin-right:calc(50% - min(50vw,620px) + max(5vw,16px))}
+figure img{display:block;width:100%;height:auto;border:1px solid var(--rule)}
+figcaption{font-size:15px;line-height:1.5;color:var(--soft);margin-top:10px;max-width:760px}
+ul.data{padding-left:20px;margin:0 0 16px}
+ul.data li{margin-bottom:8px}
+.where{background:var(--card);border-radius:8px;padding:20px 22px;margin-top:20px}
+.where p:last-child{margin:0}
+footer{color:var(--soft);font-size:14px;border-top:1px solid var(--rule);padding-block:20px 40px;max-width:760px;margin:0 auto}
+@media(max-width:600px){body{font-size:16px}figure.wide{margin-left:0;margin-right:0}}
+</style>
+
+<div class="band cover"><img src="cover.png" alt="Обложка: «Станок Ады Лавлейс» — вытканное полотно с картой рельефа и коралловой партитурой" width="1920" height="1080"></div>
+
+<div class="band">
+<article>
+<h1>Станок Ады Лавлейс</h1>
+<p class="lead">Видеоработа о том, как старый язык программирования ткёт числами Бернулли взлёт рейса Москва — Казань.</p>
+<ul class="facts"><li>3:22</li><li>1920 × 1080</li><li>без звука, цикл</li><li>программа на языке Ада</li></ul>
+
+<h2>Языки, мимо которых мы проходим</h2>
+<p>Есть языки программирования, о которых почти не говорят. Аде больше сорока лет. Её нет в рейтингах модных технологий, о ней не спорят в соцсетях. Но она до сих пор ведёт самолёты, поезда и диспетчерские: там, где ошибка программы стоит жизни, выбирают язык, который не даст числу выйти за положенные границы.</p>
+<p>Мы проходим мимо этого кода каждый день: на вокзале, в аэропорту, глядя на табло. «Станок Ады Лавлейс» делает такой код видимым. Программа на Аде здесь не управляет полётом, а ткёт его.</p>
+
+<h2>Ткацкий станок, с которого всё началось</h2>
+<p>В 1843 году Ада Лавлейс перевела статью об Аналитической машине Чарльза Бэббиджа и снабдила её примечаниями. Они оказались длиннее самой статьи. В «Примечании G» она расписала, как машина вычисляет числа Бернулли. Это первая опубликованная программа. В «Примечании A» Лавлейс написала фразу, которая стала смыслом этой работы:</p>
+<blockquote>«Аналитическая машина ткёт алгебраические узоры, как жаккардовый станок ткёт цветы и листья».<cite>Ада Лавлейс, «Примечание A», 1843</cite></blockquote>
+<p>Это не метафора на пустом месте. Машина Бэббиджа должна была читать программу с перфокарт, позаимствованных у жаккардового станка: пробивка на карте решала, какую нить поднять. Почти через два века язык, названный в честь Лавлейс, возвращается к станку.</p>
+<figure class="wide"><img src="01_card.png" alt="Перфокарта уточного ряда крупным планом" width="1920" height="1080" loading="lazy"><figcaption>Перфокарта уточного ряда. 360 пробивок — 360 нитей основы: пробито — нить поднимается над утком. Карту пробивает программа на языке Ада.</figcaption></figure>
+
+<h2>Что ткёт станок</h2>
+<p>На станке 360 нитей основы, и полотно ткут из 360 уточных рядов. Каждый ряд — полсекунды взлёта рейса Москва — Казань. Полотно — это карта: каждый ряд ткани лежит поперёк траектории, до трёх километров в обе стороны от неё.</p>
+<p>Рельеф под траекторией взлёта проступает переплетениями, как на старинной камчатной скатерти. Светлые низины вытканы уточным атласом, где нить основы показывается редко. Чем выше земля, тем плотнее переплетение: саржа 1/3, 2/2, 3/1 и, наконец, основный атлас. Горизонтали через каждые десять метров высоты лежат поверх нитями основы. Водохранилища вытканы холодным, чуть голубым утком.</p>
+<p>Переплетение выбирает одна короткая функция на Аде, <code>Lift</code>. Высота рельефа даёт ей плотность, плотность выбирает атлас или саржу, номер нити и номер ряда задают рисунок.</p>
+<figure class="wide"><img src="02_weave.png" alt="Ткань крупным планом: горизонтали, вода, край ленты партитуры" width="1920" height="1080" loading="lazy"><figcaption>Ткань крупным планом. Горизонтали — нити основы поверх, вода — холодный уток, слева — край ленты партитуры с коралловыми стежками.</figcaption></figure>
+
+<h2>Партитура и крыло-гребёнка</h2>
+<p>Посередине полотна идёт лента из двадцати дорожек. Это та же партитура, что играла бы музыкальная шкатулка с двадцатью язычками. Числа Бернулли вычисляются точно, как дроби из целых произвольной длины. Каждое число — фраза: цифры числителя становятся коралловыми стежками на своих дорожках, цифры знаменателя — стежками-кольцами, аккордом. Нулевые числа Бернулли дают паузу, ткань без стежков. Сильные доли полёта, его ритм (прямо — 4/4, набор высоты — 3/4, разворот — 5/4), ложатся плотными тактовыми рядами.</p>
+<p>Звучащая цифра ещё и сдвигает раппорт переплетения: узор ткани меняется вместе с числом.</p>
+<p>На опушке, там, где уток прибивается к ткани, стоит самолёт. Его крыло лежит поперёк ленты и служит гребёнкой: язычок вспыхивает в тот момент, когда на станке ткут его стежок. Ткань — развёрнутая карта маршрута, поэтому самолёт всё время летит к навою и кренится в разворотах. По оси полотна тянется коралловая нить трека.</p>
+<figure class="wide"><img src="03_wing.png" alt="Самолёт на опушке ткани, его крыло — гребёнка" width="1920" height="1080" loading="lazy"><figcaption>Крыло самолёта — гребёнка. Коралловые стежки ложатся ровно там, где крыло пересекает дорожки, по оси — нить трека.</figcaption></figure>
+
+<h2>Как это устроено</h2>
+<p>Каждый кадр рисует программа на Аде. Она вычисляет числа Бернулли, набивает партитуру, читает рельеф, решает для каждой из 129 600 клеток полотна, поднять нить основы или нет, и рисует станок: навой, ремизки, бёрдо, челнок. Видеокодек только упаковывает готовые кадры в MP4.</p>
+<p>Первая часть видео объясняет устройство станка крупными планами: перфокарта, ремизки и челнок, переплетения, функция <code>Lift</code>, число и сдвиг раппорта, лента партитуры, крыло-гребёнка. Потом станок выходит на весь экран, и полотно растёт вниз, ряд за рядом, три с лишним минуты.</p>
+<figure class="wide"><img src="04_loom.png" alt="Станок на весь экран" width="1920" height="1080" loading="lazy"><figcaption>Станок на весь экран: вверху навой и ремизки с поднятыми нитями, в центре самолёт-гребёнка, внизу готовая ткань, на плашке — число, которое сейчас ткут.</figcaption></figure>
+<p>Работа сделана под конкретный экран: 5,76 × 3,2 метра. На весь экран нить шириной 5 пикселей. Если светодиодная панель растягивает картинку, нить ложится почти ровно на восемь её светодиодов, и ткань не идёт полосами. Видео замкнуто в бесшовный цикл.</p>
+
+<h2>Полотно</h2>
+<p>В конце станок растворяется, и полотно видно целиком: 360 × 360 нитей. Это одновременно карта земли под взлётом, запись музыки, которой нет, и программа, которую можно прочитать по рядам, как перфокарту.</p>
+<figure class="wide"><img src="05_cloth.png" alt="Готовое полотно целиком" width="1920" height="1080" loading="lazy"><figcaption>Готовое полотно. Рельеф под траекторией взлёта рейса Москва — Казань, посередине — партитура чисел Бернулли, по оси — коралловая нить трека.</figcaption></figure>
+
+<h2>Данные и детали</h2>
+<ul class="data">
+<li>Числа Бернулли B₀ … B₄₉ вычисляются точно (Ada 2022, <code>Big_Integers</code>). Самое длинное, B₄₈, — дробь с 28-значным числителем. B₈ = −1/30: это число Лавлейс вычисляла в «Примечании G» (в её нумерации — B₇).</li>
+<li>Рельеф взят из открытых тайлов высот Mapzen Terrain Tiles (AWS Open Data). Вода выделена из той же модели высот.</li>
+<li>Траектория взлёта из Шереметьево реконструирована по рельефу, курсу полосы и типовому профилю набора высоты.</li>
+<li>Язык Ада был стандартизирован в 1980 году как MIL-STD-1815. 1815 — год рождения Ады Лавлейс.</li>
+</ul>
+
+<h2>Где увидеть</h2>
+<div class="where"><p>С 15 декабря 2026 года по 15 февраля 2027 года — на большом экране в главном холле ИТ-парка имени Башира Рамеева в Казани. Рамеев — один из создателей первых советских ЭВМ.</p></div>
+</article>
+</div>
+<div class="band"><footer>Все изображения — кадры из работы, нарисованные той же программой на Аде.</footer></div>
