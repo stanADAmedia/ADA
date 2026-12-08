@@ -977,10 +977,10 @@ package body Loom is
       Reset_View;
    end Draw_Still;
 
-   procedure Draw_Finished_Cloth is
+   procedure Draw_Finished_Cloth (Size : Float := 2.9) is
    begin
       Clear (Paper);
-      Draw_Cloth (960.0, 540.0, 2.9, 1.0);
+      Draw_Cloth (960.0, 540.0, Size, 1.0);
    end Draw_Finished_Cloth;
 
    procedure Draw_Cover is

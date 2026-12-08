@@ -26,7 +26,8 @@ begin
       Canvas.Emit;
       return;
    elsif Argument_Count >= 1 and then Argument (1) = "cloth" then
-      Loom.Draw_Finished_Cloth;
+      Loom.Draw_Finished_Cloth
+        (if Argument_Count >= 2 then Float'Value (Argument (2)) else 2.9);
       Canvas.Emit;
       return;
    elsif Argument_Count >= 1 and then Argument (1) = "cover" then
